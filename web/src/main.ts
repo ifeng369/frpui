@@ -15,6 +15,8 @@ import 'tdesign-vue-next/es/tag/style/index.css';
 import App from './App.vue';
 import './styles/main.css';
 
+document.addEventListener('contextmenu', (event) => event.preventDefault());
+
 const app = createApp(App);
 [Button, Dialog, Drawer, Input, Progress, Select, Switch, Tag].forEach((component) => {
   app.use(component);

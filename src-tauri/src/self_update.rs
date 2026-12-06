@@ -17,7 +17,7 @@ use tokio::io::AsyncWriteExt;
 
 pub const APP_REPO: &str = "ifeng369/frpui";
 const LATEST_URL: &str = "https://github.com/ifeng369/frpui/releases/latest/download/latest.json";
-const DEFAULT_PROXY: &str = "https://gh.ifeng369.top/";
+const DEFAULT_PROXY: &str = crate::models::DEFAULT_DOWNLOAD_PROXY;
 
 fn add_candidate(list: &mut Vec<String>, url: &str) {
     if !url.is_empty() && !list.iter().any(|item| item == url) {

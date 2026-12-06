@@ -48,6 +48,7 @@ pub async fn get_releases(
     client: &Client,
     paths: &AppPaths,
     force: bool,
+    mirror: &str,
 ) -> Result<(Vec<FrpcRelease>, bool, String), String> {
     if !force {
         if let Some(cache) = read_cache(paths) {
@@ -57,29 +58,53 @@ pub async fn get_releases(
         }
     }
 
-    let response = client
-        .get(RELEASES_API)
-        .header("User-Agent", "FrpUI/1.0.0")
-        .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28")
-        .timeout(Duration::from_secs(25))
-        .send()
-        .await;
+    let mut urls = Vec::new();
+    let proxied = build_url(RELEASES_API, mirror);
+    if !proxied.is_empty() {
+        urls.push(proxied);
+    }
+    if !urls.iter().any(|url| url == RELEASES_API) {
+        urls.push(RELEASES_API.to_string());
+    }
 
-    let value = match response {
-        Ok(response) => match response.error_for_status() {
-            Ok(response) => response.json::<Value>().await,
+    let mut value = None;
+    let mut last_error = None;
+    for url in urls {
+        let response = client
+            .get(&url)
+            .header("User-Agent", "FrpUI/1.0.0")
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .timeout(Duration::from_secs(25))
+            .send()
+            .await;
+
+        let result = match response {
+            Ok(response) => match response.error_for_status() {
+                Ok(response) => response.json::<Value>().await,
+                Err(error) => Err(error),
+            },
             Err(error) => Err(error),
-        },
-        Err(error) => Err(error),
-    };
+        };
+
+        match result {
+            Ok(parsed) => {
+                value = Some(parsed);
+                break;
+            }
+            Err(error) => last_error = Some(error),
+        }
+    }
 
     let value = match value {
-        Ok(value) => value,
-        Err(error) => {
+        Some(value) => value,
+        None => {
             if let Some(cache) = read_cache(paths) {
                 return Ok((cache.releases, true, cache.fetched_at));
             }
+            let error = last_error
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "未知错误".to_string());
             return Err(format!("获取 frp 版本列表失败：{error}"));
         }
     };

@@ -1,4 +1,4 @@
-use crate::models::AppConfig;
+use crate::models::{AppConfig, DEFAULT_DOWNLOAD_PROXY};
 use crate::paths::AppPaths;
 use std::fs;
 use std::io::Write;
@@ -86,16 +86,19 @@ pub fn normalize(cfg: &mut AppConfig) {
     }
 
     cfg.settings.download_proxy = cfg.settings.download_proxy.trim().to_string();
-    if cfg.window.size_version < 4 {
-        cfg.window.width = 900;
-        cfg.window.height = 660;
-        cfg.window.size_version = 4;
+    if cfg.settings.download_proxy.is_empty() {
+        cfg.settings.download_proxy = DEFAULT_DOWNLOAD_PROXY.to_string();
     }
-    if cfg.window.width < 860 {
+    if cfg.window.size_version < 5 {
+        cfg.window.width = 900;
+        cfg.window.height = 630;
+        cfg.window.size_version = 5;
+    }
+    if cfg.window.width < 860 || cfg.window.width > 900 {
         cfg.window.width = 900;
     }
-    if cfg.window.height < 620 {
-        cfg.window.height = 660;
+    if cfg.window.height < 590 || cfg.window.height > 630 {
+        cfg.window.height = 630;
     }
     if cfg.window.dpi == 0 {
         cfg.window.dpi = 96;

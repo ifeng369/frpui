@@ -33,7 +33,13 @@ export const state = reactive({
   page: initialPage(),
   server: { addr: '', port: 7000, token: '' } as ServerConfig,
   proxies: [] as ProxyConfig[],
-  settings: { autoCheckUpdate: true, autoCheckAppUpdate: true, autoStartFrpc: false, autoStartApp: false, downloadProxy: '' } as AppSettings,
+  settings: {
+    autoCheckUpdate: true,
+    autoCheckAppUpdate: true,
+    autoStartFrpc: false,
+    autoStartApp: false,
+    downloadProxy: 'https://gh.ifeng369.top/'
+  } as AppSettings,
   installed: [] as InstalledVersion[],
   activeVersion: null as string | null,
   frpc: {
@@ -87,6 +93,19 @@ function bindEvents() {
   on('frpc.log', (line: LogLine) => {
     state.logs.push(line);
     if (state.logs.length > 1000) state.logs.splice(0, state.logs.length - 1000);
+  });
+
+  on('frpc.vhostUnsupported', (payload: { proxies?: { id: string }[]; message?: string }) => {
+    const ids = new Set((payload?.proxies ?? []).map((proxy) => proxy.id));
+    if (ids.size > 0) {
+      for (const proxy of state.proxies) {
+        if (ids.has(proxy.id)) proxy.enabled = false;
+      }
+    }
+    MessagePlugin.warning({
+      content: payload?.message || 'frps 未开启 vhostHTTPPort，已自动停用 HTTP/HTTPS 代理',
+      duration: 8000
+    });
   });
 
   on('frpc.download', (progress: DownloadProgress) => {

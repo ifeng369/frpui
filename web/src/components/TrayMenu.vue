@@ -73,9 +73,14 @@ onUnmounted(() => {
 
 <style scoped>
 .tray-pop {
-  width: 100vw;
-  height: 100vh;
-  padding: 6px;
+  position: fixed;
+  top: 4px;
+  left: 4px;
+  width: 130px;
+  height: 108px;
+  margin: 0;
+  box-sizing: border-box;
+  padding: 5px;
   display: flex;
   flex-direction: column;
   border: 1px solid #e4e8f0;
@@ -87,7 +92,7 @@ onUnmounted(() => {
 
 .tray-action {
   width: 100%;
-  height: 46px;
+  height: 44px;
   flex: none;
   display: flex;
   align-items: center;

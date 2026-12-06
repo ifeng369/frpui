@@ -484,6 +484,11 @@ impl FrpcManager {
     }
 }
 
+fn is_vhost_unsupported(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("vhost http port is not set") || lower.contains("vhost https port is not set")
+}
+
 fn spawn_reader<R: std::io::Read + Send + 'static>(
     reader: R,
     manager: Arc<Mutex<FrpcManager>>,
@@ -500,7 +505,11 @@ fn spawn_reader<R: std::io::Read + Send + 'static>(
                 guard.append_log(&line, None)
             };
             if let Some(line) = line {
+                let vhost_unsupported = is_vhost_unsupported(&line.message);
                 emit_event(&app, "frpc.log", serde_json::to_value(line).unwrap_or(Value::Null));
+                if vhost_unsupported {
+                    crate::handle_vhost_unsupported(&app);
+                }
             }
         }
     });

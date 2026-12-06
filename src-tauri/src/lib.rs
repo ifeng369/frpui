@@ -439,8 +439,14 @@ async fn rpc(
         }
         "frpc.releases" => {
             let force = bool_param(&params, "force", false);
-            let (releases, cached, fetched_at) =
-                release::get_releases(&state.client, &state.paths, force).await?;
+            let cfg = state.config();
+            let (releases, cached, fetched_at) = release::get_releases(
+                &state.client,
+                &state.paths,
+                force,
+                &cfg.settings.download_proxy,
+            )
+            .await?;
             let latest = releases
                 .iter()
                 .find(|r| !r.prerelease)
@@ -455,14 +461,19 @@ async fn rpc(
         }
         "frpc.checkUpdate" => {
             let force = bool_param(&params, "force", true);
-            let (releases, cached, fetched_at) =
-                release::get_releases(&state.client, &state.paths, force).await?;
+            let cfg = state.config();
+            let (releases, cached, fetched_at) = release::get_releases(
+                &state.client,
+                &state.paths,
+                force,
+                &cfg.settings.download_proxy,
+            )
+            .await?;
             let latest = releases
                 .iter()
                 .find(|r| !r.prerelease)
                 .cloned()
                 .or_else(|| releases.first().cloned());
-            let cfg = state.config();
             let current = state
                 .frpc
                 .lock()
@@ -802,6 +813,41 @@ fn apply_autostart(enabled: bool) -> Result<(), String> {
             Err(e) => Err(format!("取消开机启动失败：{e}")),
         }
     }
+}
+
+pub(crate) fn handle_vhost_unsupported(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let mut cfg = state.config();
+    let mut disabled = Vec::new();
+    for proxy in cfg.proxies.iter_mut() {
+        if proxy.enabled && matches!(proxy.proxy_type.as_str(), "http" | "https") {
+            proxy.enabled = false;
+            disabled.push(json!({
+                "id": proxy.id,
+                "name": proxy.name,
+                "type": proxy.proxy_type,
+            }));
+        }
+    }
+    if disabled.is_empty() {
+        return;
+    }
+    if state.save_config(&cfg).is_err() {
+        return;
+    }
+    if let Ok(mut manager) = state.frpc.lock() {
+        if let Some(frpc_state) = manager.mark_dirty() {
+            emit_event(app, "frpc.state", serde_json::to_value(frpc_state).unwrap_or(Value::Null));
+        }
+    }
+    emit_event(
+        app,
+        "frpc.vhostUnsupported",
+        json!({
+            "proxies": disabled,
+            "message": "frps 未开启 vhostHTTPPort，已自动停用 HTTP/HTTPS 代理",
+        }),
+    );
 }
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {

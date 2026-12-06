@@ -75,6 +75,8 @@ impl Default for ProxyConfig {
     }
 }
 
+pub const DEFAULT_DOWNLOAD_PROXY: &str = "https://gh.ifeng369.top/";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -92,7 +94,7 @@ impl Default for AppSettings {
             auto_check_app_update: true,
             auto_start_frpc: false,
             auto_start_app: false,
-            download_proxy: String::new(),
+            download_proxy: DEFAULT_DOWNLOAD_PROXY.to_string(),
         }
     }
 }
@@ -114,7 +116,7 @@ impl Default for WindowInfo {
     fn default() -> Self {
         Self {
             width: 900,
-            height: 660,
+            height: 630,
             left: None,
             top: None,
             maximized: false,

@@ -78,7 +78,7 @@ let settings: AppSettings = {
   autoCheckAppUpdate: true,
   autoStartFrpc: false,
   autoStartApp: false,
-  downloadProxy: ''
+  downloadProxy: 'https://gh.ifeng369.top/'
 };
 let activeVersion: string | null = '0.62.1';
 let running = true;

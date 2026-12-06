@@ -85,8 +85,11 @@ const exePath = computed(() => state.frpc.exePath ?? activeEntry.value?.path ?? 
 const updateRelease = computed(() => state.update?.latest ?? null);
 const showUpdate = computed(() => !!state.update?.hasUpdate && !!updateRelease.value);
 
+const DEFAULT_DOWNLOAD_PROXY = 'https://gh.ifeng369.top/';
+
 function commitProxy() {
-  const value = proxyText.value.trim();
+  const value = proxyText.value.trim() || DEFAULT_DOWNLOAD_PROXY;
+  proxyText.value = value;
   if (value === state.settings.downloadProxy) return;
   void updateSettings({ downloadProxy: value });
 }
@@ -404,13 +407,13 @@ onMounted(() => {
 
       <div class="setting-row column">
         <div class="setting-text">
-          <div class="setting-title">下载加速前缀（可选）</div>
-          <div class="setting-desc">GitHub 下载缓慢时可填写加速代理前缀，例如 https://your-proxy.example/</div>
+          <div class="setting-title">下载加速前缀</div>
+          <div class="setting-desc">frpc 版本列表与下载、FrpUI 客户端更新都会使用该前缀</div>
         </div>
         <div class="proxy-input">
           <t-input
             v-model="proxyText"
-            placeholder="留空则直连 GitHub 下载"
+            placeholder="https://gh.ifeng369.top/"
             clearable
             @blur="commitProxy"
             @enter="commitProxy"
