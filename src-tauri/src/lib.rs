@@ -655,8 +655,38 @@ async fn rpc(
     }
 }
 
+fn center_main_window_on_cursor(app: &AppHandle, window: &WebviewWindow) {
+    let Ok(cursor) = app.cursor_position() else {
+        return;
+    };
+    let Ok(Some(monitor)) = app.monitor_from_point(cursor.x, cursor.y) else {
+        return;
+    };
+
+    let state = app.state::<AppState>();
+    let cfg = state.config();
+    let scale = monitor.scale_factor();
+    let monitor_pos = monitor.position();
+    let monitor_size = monitor.size();
+
+    let mut width = (cfg.window.width as f64 * scale).round() as u32;
+    let mut height = (cfg.window.height as f64 * scale).round() as u32;
+    width = width.clamp(320, monitor_size.width.max(320));
+    height = height.clamp(240, monitor_size.height.max(240));
+
+    let x = monitor_pos.x as f64 + ((monitor_size.width as f64 - width as f64) / 2.0).max(0.0);
+    let y = monitor_pos.y as f64 + ((monitor_size.height as f64 - height as f64) / 2.0).max(0.0);
+
+    let _ = window.set_size(tauri::PhysicalSize::new(width, height));
+    let _ = window.set_position(tauri::PhysicalPosition::new(x.round() as i32, y.round() as i32));
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        let was_visible = window.is_visible().unwrap_or(false);
+        if !was_visible {
+            center_main_window_on_cursor(app, &window);
+        }
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
@@ -809,9 +839,12 @@ pub fn run() {
             let state = app.state::<AppState>();
             let cfg = state.config();
             let _ = apply_autostart(cfg.settings.auto_start_app);
-            if std::env::args().any(|arg| arg == "--autostart") {
-                if let Some(window) = app.get_webview_window("main") {
+            let autostart = std::env::args().any(|arg| arg == "--autostart");
+            if let Some(window) = app.get_webview_window("main") {
+                if autostart {
                     let _ = window.hide();
+                } else {
+                    center_main_window_on_cursor(app.handle(), &window);
                 }
             }
             Ok(())
