@@ -254,7 +254,7 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
           <div class="type-badge" :class="typeClass(proxy.type)">{{ typeLabel(proxy.type) }}</div>
           <div class="proxy-name" :title="proxy.name">{{ proxy.name }}</div>
 
-          <div class="addr-block">
+          <div class="addr-block local">
             <div class="addr-label">本地</div>
             <div class="addr-value">
               <span class="addr-text">{{ localAddress(proxy) }}</span>
@@ -264,7 +264,7 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
             </div>
           </div>
 
-          <div class="addr-block">
+          <div class="addr-block remote">
             <div class="addr-label">远程地址</div>
             <div class="addr-value">
               <span class="addr-text" :class="{ muted: remoteMuted(proxy) }">{{ remoteAddress(proxy) }}</span>
@@ -578,8 +578,9 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 }
 
 .proxy-name {
-  width: 118px;
-  flex: none;
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
   font-size: 13px;
   color: #4e5969;
   overflow: hidden;
@@ -590,6 +591,14 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 .addr-block {
   flex: 1 1 0;
   min-width: 0;
+}
+
+.addr-block.local {
+  flex: 0 0 140px;
+}
+
+.addr-block.remote {
+  flex: 0 0 190px;
 }
 
 .addr-label {
