@@ -106,6 +106,8 @@ pub struct WindowInfo {
     pub top: Option<i32>,
     pub maximized: bool,
     pub dpi: u32,
+    #[serde(default)]
+    pub size_version: u32,
 }
 
 impl Default for WindowInfo {
@@ -117,6 +119,7 @@ impl Default for WindowInfo {
             top: None,
             maximized: false,
             dpi: 96,
+            size_version: 0,
         }
     }
 }

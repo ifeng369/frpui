@@ -859,6 +859,7 @@ pub fn run() {
                     let _ = window.hide();
                 } else {
                     center_main_window_on_cursor(app.handle(), &window);
+                    let _ = window.show();
                 }
             }
             if !autostart {
