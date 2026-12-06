@@ -33,7 +33,7 @@
         "label": "tray-menu",
         "title": "FrpUI 菜单",
         "url": "index.html?view=tray",
-        "width": 188,
+        "width": 138,
         "height": 116,
         "resizable": false,
         "decorations": false,
