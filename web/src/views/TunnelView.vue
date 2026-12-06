@@ -669,14 +669,15 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
     grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
     grid-template-areas:
       'type name name actions'
-      'local local remote remote';
+      'type local remote actions';
     column-gap: 10px;
-    row-gap: 8px;
+    row-gap: 4px;
     padding: 10px 12px;
   }
 
   .type-badge {
     grid-area: type;
+    align-self: center;
   }
 
   .proxy-name {
@@ -685,7 +686,15 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 
   .proxy-actions {
     grid-area: actions;
+    align-self: center;
     margin-left: 0;
+  }
+
+  .addr-block {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
   }
 
   .addr-block.local {
@@ -694,6 +703,11 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 
   .addr-block.remote {
     grid-area: remote;
+  }
+
+  .addr-label {
+    margin-bottom: 0;
+    white-space: nowrap;
   }
 }
 
