@@ -781,25 +781,27 @@ fn show_tray_menu(app: &AppHandle, rect: tauri::Rect) {
 }
 
 fn apply_autostart(enabled: bool) -> Result<(), String> {
-    const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE};
+    use winreg::RegKey;
+
+    const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     let exe = std::env::current_exe().map_err(|e| format!("无法获取程序路径：{e}"))?;
-    let mut command = Command::new("reg.exe");
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let key = hkcu
+        .open_subkey_with_flags(RUN_KEY, KEY_QUERY_VALUE | KEY_SET_VALUE)
+        .map_err(|e| format!("打开开机启动注册表失败：{e}"))?;
+
     if enabled {
         let value = format!("\"{}\" --autostart", exe.display());
-        command.args([
-            "add", RUN_KEY, "/v", "FrpUI", "/t", "REG_SZ", "/d", &value, "/f",
-        ]);
+        key.set_value("FrpUI", &value)
+            .map_err(|e| format!("设置开机启动失败：{e}"))
     } else {
-        command.args(["delete", RUN_KEY, "/v", "FrpUI", "/f"]);
+        match key.delete_value("FrpUI") {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("取消开机启动失败：{e}")),
+        }
     }
-    let output = command
-        .output()
-        .map_err(|e| format!("设置开机启动失败：{e}"))?;
-    if enabled && !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("设置开机启动失败：{}", stderr.trim()));
-    }
-    Ok(())
 }
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
