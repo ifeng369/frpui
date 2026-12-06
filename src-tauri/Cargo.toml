@@ -1,0 +1,40 @@
+[package]
+name = "frpui"
+version = "1.0.0"
+description = "FrpUI frp client"
+authors = ["Frpee"]
+edition = "2021"
+
+[lib]
+name = "frpui_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-runtime = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls"] }
+tokio = { version = "1", features = ["process", "io-util", "time", "sync", "fs", "rt"] }
+tokio-util = "0.7"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+futures-util = "0.3"
+sha2 = "0.10"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+regex = "1"
+walkdir = "2"
+rfd = { version = "0.15", default-features = false }
+arboard = { version = "3", default-features = false }
+open = "5"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+opt-level = "s"
+panic = "abort"

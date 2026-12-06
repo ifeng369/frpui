@@ -1,0 +1,209 @@
+:root {
+  --brand: #2f54eb;
+  --brand-strong: #1d39c4;
+  --brand-soft: #eef2ff;
+  --text-1: #1f2329;
+  --text-2: #4e5969;
+  --text-3: #8a94a6;
+  --border: #e8ebf1;
+  --td-brand-color: #2f54eb;
+  --td-brand-color-hover: #4f70f0;
+  --td-brand-color-active: #1d39c4;
+  --td-brand-color-7: #2f54eb;
+  --td-brand-color-8: #1d39c4;
+  --td-brand-color-6: #4f70f0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body.tray-mode,
+body.tray-mode #app {
+  background: transparent;
+}
+
+body {
+  overflow: hidden;
+  background: #fff;
+  color: var(--text-1);
+  font-family: 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Segoe UI', system-ui, sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+textarea {
+  font-family: inherit;
+}
+
+a {
+  cursor: pointer;
+}
+
+::selection {
+  background: rgba(47, 84, 235, 0.16);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: #d6dce7;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #bfc7d6;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.app-shell {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  background: #fff;
+}
+
+.app-shell:not(.is-maximized) {
+  border-radius: 10px;
+}
+
+.main-col {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.page-area {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 16px 20px 16px;
+  background: #fff;
+}
+
+.view-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
+}
+
+.card {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.02);
+}
+
+.resize-edge {
+  position: fixed;
+  z-index: 6000;
+}
+
+.resize-edge.top {
+  top: 0;
+  left: 10px;
+  right: 10px;
+  height: 5px;
+  cursor: ns-resize;
+}
+
+.resize-edge.bottom {
+  bottom: 0;
+  left: 10px;
+  right: 10px;
+  height: 5px;
+  cursor: ns-resize;
+}
+
+.resize-edge.left {
+  top: 10px;
+  bottom: 10px;
+  left: 0;
+  width: 5px;
+  cursor: ew-resize;
+}
+
+.resize-edge.right {
+  top: 10px;
+  bottom: 10px;
+  right: 0;
+  width: 5px;
+  cursor: ew-resize;
+}
+
+.resize-edge.topleft {
+  top: 0;
+  left: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+
+.resize-edge.topright {
+  top: 0;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nesw-resize;
+}
+
+.resize-edge.bottomleft {
+  bottom: 0;
+  left: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nesw-resize;
+}
+
+.resize-edge.bottomright {
+  bottom: 0;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+
+/* TDesign tuning */
+.t-button {
+  border-radius: 8px;
+}
+
+.t-dialog {
+  border-radius: 14px;
+}
+
+.t-dialog__header {
+  font-size: 16px;
+}
+
+.t-drawer {
+  border-radius: 14px 0 0 14px;
+}
+
+.t-switch.t-is-checked {
+  background: #00a870;
+}

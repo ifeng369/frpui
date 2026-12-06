@@ -1,0 +1,103 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Resolve version
+        id: meta
+        shell: pwsh
+        run: |
+          if ('${{ github.ref_type }}' -eq 'tag') {
+            $tag = '${{ github.ref_name }}'
+          } else {
+            $tag = 'v' + (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          }
+          if (-not $tag.StartsWith('v')) { $tag = "v$tag" }
+          $version = $tag.Substring(1)
+          $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $conf.version = $version
+          $conf | ConvertTo-Json -Depth 20 | Set-Content src-tauri/tauri.conf.json -Encoding utf8NoBOM
+          $cargo = Get-Content src-tauri/Cargo.toml -Raw
+          $cargo = [regex]::new('(?m)^version\s*=\s*"[^"]+"').Replace($cargo, "version = `"$version`"", 1)
+          Set-Content src-tauri/Cargo.toml $cargo -Encoding utf8NoBOM
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build Tauri app
+        working-directory: web
+        run: npx tauri build
+
+      - name: Package release files
+        shell: pwsh
+        run: |
+          $version = '${{ steps.meta.outputs.version }}'
+          $tag = '${{ steps.meta.outputs.tag }}'
+          $built = 'src-tauri/target/release/frpui.exe'
+          if (-not (Test-Path $built)) { throw "missing $built" }
+          Copy-Item $built 'FrpUI.exe'
+          $hash = (Get-FileHash 'FrpUI.exe' -Algorithm SHA256).Hash.ToLower()
+          $size = (Get-Item 'FrpUI.exe').Length
+          $notes = (git log -1 --pretty=%B).Trim()
+          if (-not $notes) { $notes = "FrpUI $tag" }
+          $repo = $env:GITHUB_REPOSITORY
+          $latest = [ordered]@{
+            version = $version
+            tag = $tag
+            notes = $notes
+            assets = @(
+              [ordered]@{
+                name = 'FrpUI.exe'
+                url = "https://github.com/$repo/releases/download/$tag/FrpUI.exe"
+                size = $size
+                sha256 = $hash
+              }
+            )
+          }
+          $json = $latest | ConvertTo-Json -Depth 8
+          [IO.File]::WriteAllText((Join-Path $PWD 'latest.json'), $json, (New-Object Text.UTF8Encoding($false)))
+          "$hash  FrpUI.exe" | Set-Content 'SHA256SUMS.txt' -Encoding utf8NoBOM
+          Get-ChildItem FrpUI.exe,latest.json,SHA256SUMS.txt | Select-Object Name,Length
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: FrpUI ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            FrpUI.exe
+            latest.json
+            SHA256SUMS.txt
