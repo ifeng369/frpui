@@ -113,8 +113,8 @@ pub struct WindowInfo {
 impl Default for WindowInfo {
     fn default() -> Self {
         Self {
-            width: 860,
-            height: 600,
+            width: 900,
+            height: 660,
             left: None,
             top: None,
             maximized: false,

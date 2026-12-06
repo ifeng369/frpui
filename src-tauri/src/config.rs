@@ -86,16 +86,16 @@ pub fn normalize(cfg: &mut AppConfig) {
     }
 
     cfg.settings.download_proxy = cfg.settings.download_proxy.trim().to_string();
-    if cfg.window.size_version < 3 {
-        cfg.window.width = 860;
-        cfg.window.height = 600;
-        cfg.window.size_version = 3;
+    if cfg.window.size_version < 4 {
+        cfg.window.width = 900;
+        cfg.window.height = 660;
+        cfg.window.size_version = 4;
     }
-    if cfg.window.width < 820 {
-        cfg.window.width = 860;
+    if cfg.window.width < 860 {
+        cfg.window.width = 900;
     }
-    if cfg.window.height < 560 {
-        cfg.window.height = 600;
+    if cfg.window.height < 620 {
+        cfg.window.height = 660;
     }
     if cfg.window.dpi == 0 {
         cfg.window.dpi = 96;
