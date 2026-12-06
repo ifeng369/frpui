@@ -30,6 +30,7 @@ pub struct AppState {
     client: reqwest::Client,
     downloads: Mutex<HashMap<String, CancellationToken>>,
     ready_called: AtomicBool,
+    startup_shown: AtomicBool,
     exit_prompt: AtomicBool,
     allow_close: AtomicBool,
     tray: Mutex<Option<tauri::tray::TrayIcon<tauri::Wry>>>,
@@ -50,6 +51,7 @@ impl AppState {
             client,
             downloads: Mutex::new(HashMap::new()),
             ready_called: AtomicBool::new(false),
+            startup_shown: AtomicBool::new(false),
             exit_prompt: AtomicBool::new(false),
             allow_close: AtomicBool::new(false),
             tray: Mutex::new(None),
@@ -587,6 +589,13 @@ async fn rpc(
             window.minimize().map_err(|e| e.to_string())?;
             Ok(json!({ "ok": true }))
         }
+        "window.show" => {
+            state.startup_shown.store(true, AtomicOrdering::SeqCst);
+            if !std::env::args().any(|arg| arg == "--autostart") {
+                show_main_window(&app);
+            }
+            Ok(json!({ "ok": true }))
+        }
         "window.close" => {
             save_window_state(&window.as_ref().window(), &state);
             window.hide().map_err(|e| e.to_string())?;
@@ -849,6 +858,21 @@ pub fn run() {
                 } else {
                     center_main_window_on_cursor(app.handle(), &window);
                 }
+            }
+            if !autostart {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(4));
+                    let state = handle.state::<AppState>();
+                    if state.startup_shown.load(AtomicOrdering::SeqCst) {
+                        return;
+                    }
+                    if let Some(window) = handle.get_webview_window("main") {
+                        if !window.is_visible().unwrap_or(false) {
+                            show_main_window(&handle);
+                        }
+                    }
+                });
             }
             Ok(())
         })

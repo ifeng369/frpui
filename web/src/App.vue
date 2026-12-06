@@ -8,7 +8,7 @@ import AboutView from '@/views/AboutView.vue';
 import LogDrawer from '@/components/LogDrawer.vue';
 import TrayMenu from '@/components/TrayMenu.vue';
 import { initApp, state } from '@/stores/app';
-import { notify } from '@/api/bridge';
+import { isTauri, notify } from '@/api/bridge';
 
 const trayMode = new URLSearchParams(window.location.search).get('view') === 'tray';
 const edges = ['top', 'bottom', 'left', 'right', 'topleft', 'topright', 'bottomleft', 'bottomright'] as const;
@@ -26,7 +26,14 @@ function hideBoot() {
 
 onMounted(() => {
   if (!trayMode) void initApp();
-  nextTick(() => requestAnimationFrame(() => requestAnimationFrame(hideBoot)));
+  nextTick(() =>
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        hideBoot();
+        if (!trayMode && isTauri) notify('window.show');
+      })
+    )
+  );
 });
 </script>
 
