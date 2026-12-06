@@ -63,7 +63,7 @@ jobs:
           Copy-Item $built 'FrpUI.exe'
           $hash = (Get-FileHash 'FrpUI.exe' -Algorithm SHA256).Hash.ToLower()
           $size = (Get-Item 'FrpUI.exe').Length
-          $notes = (git log -1 --pretty=%B).Trim()
+          $notes = ((git log -1 --pretty=%B) -join "`n").Trim()
           if (-not $notes) { $notes = "FrpUI $tag" }
           $repo = $env:GITHUB_REPOSITORY
           $latest = [ordered]@{

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted } from 'vue';
+import { nextTick, onMounted } from 'vue';
 import TitleBar from '@/components/TitleBar.vue';
 import SideNav from '@/components/SideNav.vue';
 import TunnelView from '@/views/TunnelView.vue';
@@ -17,8 +17,16 @@ function startResize(edge: (typeof edges)[number]) {
   notify('window.startResize', { edge });
 }
 
+function hideBoot() {
+  const boot = document.getElementById('boot');
+  if (!boot) return;
+  boot.classList.add('boot-hide');
+  window.setTimeout(() => boot.remove(), 220);
+}
+
 onMounted(() => {
   if (!trayMode) void initApp();
+  nextTick(() => requestAnimationFrame(() => requestAnimationFrame(hideBoot)));
 });
 </script>
 

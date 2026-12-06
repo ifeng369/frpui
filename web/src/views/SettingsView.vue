@@ -7,7 +7,6 @@ import {
   CopyIcon,
   DeleteIcon,
   FolderIcon,
-  InfoCircleIcon,
   LogoGithubIcon,
   PlayCircleIcon,
   RefreshIcon,
@@ -253,11 +252,6 @@ onMounted(() => {
             导入本地
           </t-button>
         </div>
-      </div>
-
-      <div v-if="state.releasesCached" class="cache-tip">
-        <InfoCircleIcon />
-        当前展示的是本地缓存的版本列表，网络恢复后可点「刷新列表」获取最新版本。
       </div>
 
       <div v-if="state.releasesError" class="release-error">
@@ -650,18 +644,6 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 4px;
-}
-
-.cache-tip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 10px;
-  padding: 8px 11px;
-  border-radius: 8px;
-  background: #fff8ec;
-  color: #b97700;
-  font-size: 12px;
 }
 
 .release-error {

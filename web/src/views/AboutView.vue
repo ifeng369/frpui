@@ -18,6 +18,12 @@ import logoUrl from '@/assets/frpui.svg';
 
 const links = [
   {
+    label: 'FrpUI 项目主页',
+    desc: 'ifeng369/frpui · GitHub',
+    icon: LogoGithubIcon,
+    url: 'https://github.com/ifeng369/frpui'
+  },
+  {
     label: 'frp 项目主页',
     desc: 'fatedier/frp · GitHub',
     icon: LogoGithubIcon,

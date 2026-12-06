@@ -5,8 +5,39 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/src/assets/frpui.svg" />
     <title>FrpUI</title>
+    <style>
+      #boot {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        background: #fff;
+        transition: opacity 0.18s ease;
+      }
+      #boot.boot-hide { opacity: 0; pointer-events: none; }
+      #boot svg { width: 64px; height: 64px; filter: drop-shadow(0 8px 18px rgba(24, 144, 255, 0.22)); }
+      #boot .boot-title { font: 600 20px/1.2 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif; color: #1f2329; letter-spacing: 0.3px; }
+      #boot .boot-spinner {
+        width: 18px;
+        height: 18px;
+        border: 2px solid #dbe7ff;
+        border-top-color: #1890ff;
+        border-radius: 50%;
+        animation: boot-spin 0.8s linear infinite;
+      }
+      @keyframes boot-spin { to { transform: rotate(360deg); } }
+    </style>
   </head>
   <body>
+    <div id="boot">
+      <svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M512 1024A512 512 0 1 0 0 512a512 512 0 0 0 512 512z m131.2-719.36c-31.147-50.347-133.547-59.093-194.347-64l-15.573-1.493h22.827c87.68-3.414 357.76-13.654 378.88 85.333a142.72 142.72 0 0 1-10.454 86.613H638.08c0-4.053 2.133-8.533 3.413-13.653 7.467-28.587 17.707-66.987 1.707-92.8zM178.56 792.96l236.373-527.573s54.614 2.773 89.174 7.893a197.973 197.973 0 0 1 81.493 25.387l-68.267 152.106h104.96l-55.253 126.08h-102.4L367.573 792.96z" fill="#1890ff"/></svg>
+      <div class="boot-title">FrpUI</div>
+      <div class="boot-spinner"></div>
+    </div>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
