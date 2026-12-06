@@ -4,7 +4,6 @@ on:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
 
 permissions:
   contents: write
@@ -35,12 +34,8 @@ jobs:
         id: meta
         shell: pwsh
         run: |
-          if ('${{ github.ref_type }}' -eq 'tag') {
-            $tag = '${{ github.ref_name }}'
-          } else {
-            $tag = 'v' + (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          }
-          if (-not $tag.StartsWith('v')) { $tag = "v$tag" }
+          $tag = '${{ github.ref_name }}'
+          if (-not $tag.StartsWith('v')) { throw "tag must start with v: $tag" }
           $version = $tag.Substring(1)
           $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
           $conf.version = $version
