@@ -27,7 +27,7 @@
 
 ## 发布与自动更新
 
-推送 `v*` 标签（或手动运行 Release Windows 工作流）后，GitHub Actions 会：
+推送 `v*` 标签（例如 `v1.0.0`）后，GitHub Actions 会自动把标签版本写入 `tauri.conf.json` 和 `Cargo.toml`，然后：
 
 1. 构建 Windows 单文件 `FrpUI.exe`；
 2. 生成 `latest.json`（版本、更新说明、下载地址、SHA-256）；
@@ -37,6 +37,8 @@
 git tag v1.0.1
 git push origin v1.0.1
 ```
+
+标签必须是 `v主版本.次版本.修订号` 格式；工作流只在标签推送时触发编译和发布。
 
 客户端启动时会自动检查更新，也可在「关于应用」中手动点击「检查更新」。下载使用 `downloadProxy` 配置的加速前缀，未配置时默认尝试 `https://gh.ifeng369.top/`，失败后回退 GitHub 直连。
 
