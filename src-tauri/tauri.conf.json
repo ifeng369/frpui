@@ -23,7 +23,8 @@
         "resizable": true,
         "maximizable": false,
         "shadow": true,
-        "visible": false,
+        "visible": true,
+        "backgroundColor": "#f5f7fb",
         "dragDropEnabled": false
       },
       {
