@@ -2,12 +2,8 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next';
 import {
-  CheckCircleIcon,
   CloudDownloadIcon,
   CopyIcon,
-  DeleteIcon,
-  FolderIcon,
-  LogoGithubIcon,
   PlayCircleIcon,
   RefreshIcon,
   RollbackIcon,
@@ -20,68 +16,173 @@ import {
   copyText,
   downloadRelease,
   importLocalFrpc,
-  isActive,
   loadReleases,
-  removeVersion,
   restartFrpc,
+  restartFrps,
   startFrpc,
+  startFrps,
   state,
   stopFrpc,
-  updateSettings
+  stopFrps,
+  updateSettings,
+  updateModes
 } from '@/stores/app';
 import { api } from '@/api/bridge';
-import { compareVersions, formatBytes, formatDate, shortPath } from '@/utils/format';
+import { compareVersions, errorMessage, shortPath } from '@/utils/format';
 import type { FrpcRelease, InstalledVersion } from '@/types';
 
-interface VersionRow {
-  version: string;
-  release?: FrpcRelease;
-  installed?: InstalledVersion;
-  active: boolean;
-  latest: boolean;
+const proxyText = ref(state.settings.downloadProxy);
+
+const frpcSelected = ref(state.activeVersion ?? '');
+const frpsSelected = ref(state.activeFrpsVersion ?? '');
+
+watch(
+  () => state.activeVersion,
+  (value) => {
+    if (value) frpcSelected.value = value;
+  },
+  { immediate: true }
+);
+watch(
+  () => state.activeFrpsVersion,
+  (value) => {
+    if (value) frpsSelected.value = value;
+  },
+  { immediate: true }
+);
+watch(
+  () => state.latestRelease?.version,
+  (value) => {
+    if (value && !frpcSelected.value) frpcSelected.value = value;
+    if (value && !frpsSelected.value) frpsSelected.value = value;
+  },
+  { immediate: true }
+);
+
+function buildVersionOptions(installed: InstalledVersion[], active: string | null) {
+  const versions = new Set(state.releases.slice(0, 10).map((release) => release.version));
+  if (active) versions.add(active);
+  const installedSet = new Set(installed.map((item) => item.version));
+  return [...versions]
+    .sort((a, b) => compareVersions(b, a))
+    .map((version) => ({
+      label: `v${version}${installedSet.has(version) ? ' · 已安装' : ''}`,
+      value: version
+    }));
 }
 
-const proxyText = ref(state.settings.downloadProxy);
-watch(
+const frpcVersionOptions = computed(() => buildVersionOptions(state.installed, state.activeVersion));
+const frpsVersionOptions = computed(() =>
+  buildVersionOptions(state.installedFrps, state.activeFrpsVersion)
+);
+
+function selectedVersion(target: 'frpc' | 'frps') {
+  return target === 'frps' ? frpsSelected.value : frpcSelected.value;
+}
+
+function selectedInstalled(target: 'frpc' | 'frps') {
+  const version = selectedVersion(target);
+  const installed = target === 'frps' ? state.installedFrps : state.installed;
+  return installed.some((item) => item.version === version);
+}
+
+function selectedActive(target: 'frpc' | 'frps') {
+  const version = selectedVersion(target);
+  const active = target === 'frps' ? state.activeFrpsVersion : state.activeVersion;
+  return !!version && !!active && compareVersions(version, active) === 0;
+}
+
+function selectedDownloading(target: 'frpc' | 'frps') {
+  const progress = state.downloads[selectedVersion(target)];
+  return !!progress && (progress.phase === 'downloading' || progress.phase === 'extracting');
+}
+
+function coreActionLabel(target: 'frpc' | 'frps') {
+  const version = selectedVersion(target);
+  const progress = state.downloads[version];
+  if (progress?.phase === 'downloading') return `下载中 ${progress.percent ?? 0}%`;
+  if (progress?.phase === 'extracting') return '解压中';
+  if (selectedActive(target)) return '已使用';
+  if (selectedInstalled(target)) return '使用';
+  return '下载';
+}
+
+function selectCoreVersion(target: 'frpc' | 'frps', value: string | number) {
+  if (!value) return;
+  if (target === 'frps') {
+    frpsSelected.value = String(value);
+  } else {
+    frpcSelected.value = String(value);
+  }
+}
+
+async function applySelectedVersion(target: 'frpc' | 'frps') {
+  const version = selectedVersion(target);
+  if (!version) {
+    MessagePlugin.warning('请选择版本');
+    return;
+  }
+  const progress = state.downloads[version];
+  if (progress && (progress.phase === 'downloading' || progress.phase === 'extracting')) {
+    await cancelDownload(version);
+    return;
+  }
+  if (selectedActive(target)) return;
+  if (selectedInstalled(target)) {
+    if (target === 'frps') {
+      await activateFrpsVersion(version);
+    } else {
+      await activateVersion(version);
+    }
+    return;
+  }
+  const release = state.releases.find((item) => item.version === version);
+  if (!release) {
+    MessagePlugin.warning('未找到该版本的下载信息');
+    return;
+  }
+  await downloadRelease(release);
+}
+
+
+async function activateFrpsVersion(version: string) {
+  try {
+    const result = await api.frpsActivate(version);
+    state.installedFrps = result.installed;
+    state.activeFrpsVersion = result.activeVersion;
+    MessagePlugin.success(`已切换到 frps v${version}`);
+  } catch (error) {
+    MessagePlugin.error(errorMessage(error));
+  }
+}
+
+async function importFrps() {
+  try {
+    const result = await api.frpsImport();
+    if (!result.cancelled) {
+      const versions = await api.frpsVersions();
+      state.installedFrps = versions.installed;
+      state.activeFrpsVersion = versions.activeVersion;
+      MessagePlugin.success(`frps v${result.version} 已导入`);
+    }
+  } catch (error) {
+    MessagePlugin.error(errorMessage(error));
+  }
+}watch(
   () => state.settings.downloadProxy,
   (value) => {
     if (value !== proxyText.value) proxyText.value = value;
   }
 );
 
-const rows = computed<VersionRow[]>(() => {
-  const map = new Map<string, VersionRow>();
-
-  for (const release of state.releases.slice(0, 3)) {
-    map.set(release.version, {
-      version: release.version,
-      release,
-      active: isActive(release.version),
-      latest: state.latestRelease?.version === release.version
-    });
-  }
-
-  for (const installed of state.installed) {
-    const existing = map.get(installed.version);
-    if (existing) {
-      existing.installed = installed;
-      existing.active = isActive(installed.version);
-    } else {
-      map.set(installed.version, {
-        version: installed.version,
-        installed,
-        active: isActive(installed.version),
-        latest: false
-      });
-    }
-  }
-
-  return [...map.values()].sort((a, b) => compareVersions(b.version, a.version));
-});
-
 const currentVersion = computed(() => state.activeVersion);
+const updateCurrentVersion = computed(
+  () => state.update?.currentVersion ?? (state.mode === 'frps' ? state.activeFrpsVersion : state.activeVersion)
+);
 const activeEntry = computed(() => state.installed.find((v) => v.active) ?? null);
 const exePath = computed(() => state.frpc.exePath ?? activeEntry.value?.path ?? '');
+const frpsActiveEntry = computed(() => state.installedFrps.find((v) => v.active) ?? null);
+const frpsExePath = computed(() => state.frpsState.exePath ?? frpsActiveEntry.value?.path ?? '');
 const updateRelease = computed(() => state.update?.latest ?? null);
 const showUpdate = computed(() => !!state.update?.hasUpdate && !!updateRelease.value);
 
@@ -94,44 +195,50 @@ function commitProxy() {
   void updateSettings({ downloadProxy: value });
 }
 
+function changeMode(key: 'frpc' | 'frps', value: boolean) {
+  const next = {
+    frpc: key === 'frpc' ? value : state.enabledModes.frpc,
+    frps: key === 'frps' ? value : state.enabledModes.frps
+  };
+  if (!next.frpc && !next.frps) {
+    MessagePlugin.warning('客户端和服务端至少保留一个');
+    return;
+  }
+  const running = key === 'frpc' ? state.frpc.running : state.frpsState.running;
+  if (!value && running) {
+    const label = key === 'frpc' ? '客户端 frpc' : '服务端 frps';
+    const dialog = DialogPlugin.confirm({
+      header: '关闭运行模式',
+      body: `${label} 正在运行，取消勾选会停止 ${key} 并隐藏对应页面，确定继续吗？`,
+      theme: 'warning',
+      confirmBtn: '关闭并停止',
+      cancelBtn: '取消',
+      placement: 'center',
+      onConfirm: async () => {
+        dialog.destroy();
+        await updateModes(next.frpc, next.frps);
+      },
+      onClose: () => dialog.destroy(),
+      onCancel: () => dialog.destroy()
+    });
+    return;
+  }
+  void updateModes(next.frpc, next.frps);
+}
+
 function toggleSetting(
-  key: 'autoCheckUpdate' | 'autoCheckAppUpdate' | 'autoStartFrpc' | 'autoStartApp',
+  key: 'autoCheckUpdate' | 'autoCheckAppUpdate' | 'autoStartApp',
   value: boolean
 ) {
   void updateSettings({ [key]: value } as any);
 }
 
-function progressOf(version: string) {
-  return state.downloads[version];
-}
-
-function isDownloading(version: string) {
-  const progress = state.downloads[version];
-  return !!progress && (progress.phase === 'downloading' || progress.phase === 'extracting');
-}
-
-function confirmRemove(row: VersionRow) {
-  const dialog = DialogPlugin.confirm({
-    header: '删除 frpc 版本',
-    body: `确定删除 frpc v${row.version} 吗？本地程序文件将被移除。`,
-    theme: 'warning',
-    confirmBtn: '删除',
-    cancelBtn: '取消',
-    onConfirm: async () => {
-      dialog.destroy();
-      await removeVersion(row.version);
-    },
-    onCancel: () => dialog.destroy(),
-    onClose: () => dialog.destroy()
-  });
+function toggleAutoStart(value: boolean) {
+  void updateSettings({ autoStartFrpc: value, autoStartFrps: value });
 }
 
 async function handleDownload(release: FrpcRelease) {
   await downloadRelease(release);
-}
-
-function openRepo() {
-  void api.openExternal('https://github.com/fatedier/frp');
 }
 
 function openDataDir() {
@@ -153,7 +260,7 @@ onMounted(() => {
     <div class="view-head">
       <div>
         <h2>系统设置</h2>
-        <p>管理 frpc 核心版本、更新与启动行为</p>
+        <p>管理 frpc / frps 核心版本、更新与启动行为</p>
       </div>
       <t-button variant="outline" size="small" :loading="state.checkingUpdate" @click="checkUpdate(false, true)">
         <template #icon><RefreshIcon /></template>
@@ -161,12 +268,33 @@ onMounted(() => {
       </t-button>
     </div>
 
+    <div class="card mode-card">
+      <div class="mode-copy">
+        <div class="mode-title">运行模式</div>
+        <div class="mode-desc">可同时启用客户端与服务端；只勾选一个即为单模式</div>
+      </div>
+      <div class="mode-options">
+        <t-checkbox
+          :checked="state.enabledModes.frpc"
+          @change="(value: any) => changeMode('frpc', !!value)"
+        >
+          客户端 frpc
+        </t-checkbox>
+        <t-checkbox
+          :checked="state.enabledModes.frps"
+          @change="(value: any) => changeMode('frps', !!value)"
+        >
+          服务端 frps
+        </t-checkbox>
+      </div>
+    </div>
+
     <div v-if="showUpdate && updateRelease" class="update-banner">
       <div class="update-icon"><CloudDownloadIcon /></div>
       <div class="update-text">
         <div class="update-title">发现新版本 v{{ updateRelease.version }}</div>
         <div class="update-desc">
-          当前版本 v{{ currentVersion }}，建议更新以获得更稳定的内网穿透体验。
+          当前版本 v{{ updateCurrentVersion }}，建议更新以获得更稳定的内网穿透体验。
         </div>
       </div>
       <t-button theme="primary" size="small" @click="handleDownload(updateRelease)">
@@ -174,13 +302,32 @@ onMounted(() => {
       </t-button>
     </div>
 
-    <div class="card core-card">
+    <div v-if="state.enabledModes.frpc" class="card core-card">
       <div class="core-left">
         <div class="core-logo"><CloudDownloadIcon /></div>
         <div class="core-info">
-          <div class="core-name">
-            frpc 核心
+          <div class="core-name">frpc 核心</div>
+          <div class="core-version-row">
             <span class="core-version">{{ currentVersion ? `v${currentVersion}` : '未安装' }}</span>
+            <t-select
+              :value="frpcSelected"
+              :options="frpcVersionOptions"
+              size="small"
+              class="core-version-select"
+              :disabled="!frpcVersionOptions.length"
+              @change="(value: any) => selectCoreVersion('frpc', value)"
+            />
+            <t-button
+              variant="outline"
+              size="small"
+              :theme="selectedInstalled('frpc') && !selectedActive('frpc') ? 'primary' : 'default'"
+              :loading="selectedDownloading('frpc')"
+              :disabled="!frpcSelected || selectedActive('frpc')"
+              @click="applySelectedVersion('frpc')"
+            >
+              <template v-if="!selectedDownloading('frpc')" #icon><CloudDownloadIcon /></template>
+              {{ coreActionLabel('frpc') }}
+            </t-button>
           </div>
           <div class="core-status">
             <span class="status-dot" :class="{ on: state.frpc.running }"></span>
@@ -233,126 +380,82 @@ onMounted(() => {
       </div>
     </div>
 
-    <div class="card versions-card">
-      <div class="card-head">
-        <div class="card-title">
-          frpc 版本管理
-          <span v-if="rows.length" class="count">{{ rows.length }}</span>
-        </div>
-        <div class="head-actions">
-          <t-button
-            variant="text"
-            theme="primary"
-            size="small"
-            :loading="state.loadingReleases"
-            @click="loadReleases(true)"
-          >
-            <template #icon><RefreshIcon /></template>
-            刷新列表
-          </t-button>
-          <t-button variant="text" theme="primary" size="small" @click="importLocalFrpc">
-            <template #icon><FolderIcon /></template>
-            导入本地
-          </t-button>
-        </div>
-      </div>
-
-      <div v-if="state.releasesError" class="release-error">
-        <span>{{ state.releasesError }}</span>
-        <t-button variant="text" theme="primary" size="small" @click="loadReleases(true)">重试</t-button>
-      </div>
-
-      <div v-if="state.loadingReleases && !rows.length" class="versions-loading">
-        正在获取版本列表...
-      </div>
-
-      <div v-else class="version-list">
-        <div v-for="row in rows" :key="row.version" class="version-row" :class="{ active: row.active }">
-          <div class="version-main">
-            <div class="version-title">
-              <span class="version-num">v{{ row.version }}</span>
-              <t-tag v-if="row.latest" theme="primary" variant="light" size="small">最新</t-tag>
-              <t-tag v-if="row.active" theme="success" variant="light" size="small">当前使用</t-tag>
-              <t-tag v-else-if="row.installed" theme="default" variant="light" size="small">已安装</t-tag>
-              <t-tag v-if="row.release?.prerelease" theme="warning" variant="light" size="small">预发布</t-tag>
-            </div>
-            <div class="version-meta">
-              <span>{{ row.release ? formatDate(row.release.publishedAt) : '本地导入' }}</span>
-              <span class="dot">·</span>
-              <span>{{ formatBytes(row.release?.size ?? row.installed?.size ?? 0) }}</span>
-              <span class="dot">·</span>
-              <span>Windows x64</span>
-            </div>
+    <div v-if="state.enabledModes.frps" class="card frps-core-card">
+      <div class="core-left">
+        <div class="core-logo"><CloudDownloadIcon /></div>
+        <div class="core-info">
+          <div class="core-name">frps 核心</div>
+          <div class="core-version-row">
+            <span class="core-version">{{ state.activeFrpsVersion ? `v${state.activeFrpsVersion}` : '未安装' }}</span>
+            <t-select
+              :value="frpsSelected"
+              :options="frpsVersionOptions"
+              size="small"
+              class="core-version-select"
+              :disabled="!frpsVersionOptions.length"
+              @change="(value: any) => selectCoreVersion('frps', value)"
+            />
+            <t-button
+              variant="outline"
+              size="small"
+              :theme="selectedInstalled('frps') && !selectedActive('frps') ? 'primary' : 'default'"
+              :loading="selectedDownloading('frps')"
+              :disabled="!frpsSelected || selectedActive('frps')"
+              @click="applySelectedVersion('frps')"
+            >
+              <template v-if="!selectedDownloading('frps')" #icon><CloudDownloadIcon /></template>
+              {{ coreActionLabel('frps') }}
+            </t-button>
           </div>
-
-          <div class="version-actions">
-            <div v-if="isDownloading(row.version)" class="download-progress">
-              <div class="progress-head">
-                <span>
-                  {{ progressOf(row.version)?.phase === 'extracting' ? '正在解压...' : '下载中' }}
-                  {{ progressOf(row.version)?.percent ?? 0 }}%
-                </span>
-                <button class="cancel-download" type="button" @click="cancelDownload(row.version)">取消</button>
-              </div>
-              <t-progress
-                :percentage="progressOf(row.version)?.percent ?? 0"
-                :label="false"
-                theme="line"
-                :stroke-width="6"
-              />
-            </div>
-
-            <template v-else>
-              <t-button
-                v-if="!row.installed && row.release"
-                variant="outline"
-                theme="primary"
-                size="small"
-                @click="handleDownload(row.release)"
-              >
-                <template #icon><CloudDownloadIcon /></template>
-                下载
-              </t-button>
-
-              <t-button
-                v-if="row.installed && !row.active"
-                variant="text"
-                theme="primary"
-                size="small"
-                @click="activateVersion(row.version)"
-              >
-                使用
-              </t-button>
-
-              <span v-if="row.active" class="active-mark"><CheckCircleIcon /> 使用中</span>
-
-              <button
-                v-if="row.installed && !row.active"
-                class="delete-version"
-                type="button"
-                title="删除该版本"
-                @click="confirmRemove(row)"
-              >
-                <DeleteIcon />
-              </button>
-            </template>
+          <div class="core-status">
+            <span class="status-dot" :class="{ on: state.frpsState.running }"></span>
+            {{ state.frpsState.running ? '运行中' : '未运行' }}
+            <span v-if="state.frpsState.pid" class="core-meta">PID {{ state.frpsState.pid }}</span>
+            <span v-if="state.frpsState.version || state.activeFrpsVersion" class="core-meta">
+              v{{ state.frpsState.version || state.activeFrpsVersion }}
+            </span>
           </div>
-        </div>
-
-        <div v-if="!rows.length" class="empty-versions">
-          <CloudDownloadIcon class="empty-icon" />
-          <div class="empty-title">还没有可用的 frpc 版本</div>
-          <div class="empty-desc">点击「刷新列表」从 GitHub 获取版本，或导入本地已下载的 frpc。</div>
-          <t-button theme="primary" size="small" @click="loadReleases(true)">刷新列表</t-button>
+          <div class="core-path" :title="frpsExePath">{{ frpsExePath || '尚未选择 frps 可执行文件' }}</div>
         </div>
       </div>
-
-      <div class="versions-foot">
-        <span>版本来自 GitHub · fatedier/frp</span>
-        <a @click="openRepo">
-          <LogoGithubIcon />
-          查看发布页
-        </a>
+      <div class="core-actions">
+        <t-button
+          v-if="!state.frpsState.running"
+          theme="primary"
+          size="small"
+          :loading="state.busy.start"
+          :disabled="!state.activeFrpsVersion && !frpsSelected"
+          @click="startFrps"
+        >
+          <template #icon><PlayCircleIcon /></template>
+          启动
+        </t-button>
+        <t-button
+          v-else
+          theme="danger"
+          variant="outline"
+          size="small"
+          :loading="state.busy.stop"
+          @click="stopFrps"
+        >
+          <template #icon><StopCircleIcon /></template>
+          停止
+        </t-button>
+        <t-button
+          variant="outline"
+          size="small"
+          :loading="state.busy.restart"
+          :disabled="!state.frpsState.running"
+          @click="restartFrps"
+        >
+          <template #icon><RollbackIcon /></template>
+          重启
+        </t-button>
+        <t-button variant="outline" size="small" @click="copyText(frpsExePath, '路径已复制')">
+          <template #icon><CopyIcon /></template>
+          复制路径
+        </t-button>
+        <t-button variant="outline" size="small" @click="importFrps">导入本地 frps</t-button>
       </div>
     </div>
 
@@ -363,8 +466,8 @@ onMounted(() => {
 
       <div class="setting-row">
         <div class="setting-text">
-          <div class="setting-title">自动检查 frpc 更新</div>
-          <div class="setting-desc">启动应用时在后台检查是否发布了新版本</div>
+          <div class="setting-title">自动检查 Frp 更新</div>
+          <div class="setting-desc">启动应用时在后台检测当前运行模式是否有新版本</div>
         </div>
         <t-switch
           :value="state.settings.autoCheckUpdate"
@@ -385,12 +488,12 @@ onMounted(() => {
 
       <div class="setting-row">
         <div class="setting-text">
-          <div class="setting-title">启动 FrpUI 后自动启动 frpc</div>
-          <div class="setting-desc">应用启动完成后自动连接 frps，开始内网穿透</div>
+          <div class="setting-title">启动 FrpUI 后自动启动 Frp</div>
+          <div class="setting-desc">根据运行模式，自动启动已启用的 frpc / frps 内核</div>
         </div>
         <t-switch
-          :value="state.settings.autoStartFrpc"
-          @change="(value: any) => toggleSetting('autoStartFrpc', !!value)"
+          :value="state.settings.autoStartFrpc || state.settings.autoStartFrps"
+          @change="(value: any) => toggleAutoStart(!!value)"
         />
       </div>
 
@@ -452,6 +555,17 @@ onMounted(() => {
   padding-bottom: 4px;
 }
 
+.mode-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 14px 16px;
+}
+.mode-title { font-size: 14px; font-weight: 600; color: #1f2329; }
+.mode-desc { margin-top: 3px; font-size: 12px; color: #8a94a6; }
+.mode-options { display: flex; align-items: center; gap: 18px; }
+
 .view-head {
   display: flex;
   align-items: flex-start;
@@ -512,11 +626,12 @@ onMounted(() => {
   color: #5972b8;
 }
 
-.core-card {
+.core-card,
+.frps-core-card {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
   padding: 18px 20px;
 }
 
@@ -541,6 +656,18 @@ onMounted(() => {
 
 .core-info {
   min-width: 0;
+}
+
+.core-version-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.core-version-select {
+  width: 168px;
 }
 
 .core-name {
@@ -602,7 +729,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 8px;
   flex: none;
 }

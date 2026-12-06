@@ -1,10 +1,10 @@
 use crate::events::emit_event;
-use crate::models::{AppConfig, FrpcState, InstalledVersion, LogLine};
+use crate::models::{AppConfig, FrpcState, InstalledVersion, LogLine, ProxyConfig, ServerConfig};
 use crate::paths::{file_size, sanitize_version, AppPaths};
 use regex::Regex;
 use serde_json::Value;
 use std::cmp::Ordering;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -106,10 +106,17 @@ fn no_window(command: &mut Command) -> &mut Command {
     command
 }
 
+struct FrpcInstance {
+    pid: u32,
+    child: Child,
+    job: Option<isize>,
+    started_at: String,
+    server_key: String,
+}
+
 pub struct FrpcManager {
     paths: AppPaths,
-    child: Option<Child>,
-    job: Option<isize>,
+    instances: Vec<FrpcInstance>,
     state: FrpcState,
     logs: VecDeque<LogLine>,
     dirty: bool,
@@ -117,7 +124,7 @@ pub struct FrpcManager {
 }
 
 #[cfg(windows)]
-fn attach_child_job(child: &Child) -> Option<isize> {
+pub(crate) fn attach_child_job(child: &Child) -> Option<isize> {
     use std::ffi::c_void;
     use windows::core::PCWSTR;
 
@@ -146,12 +153,12 @@ fn attach_child_job(child: &Child) -> Option<isize> {
 }
 
 #[cfg(not(windows))]
-fn attach_child_job(_child: &Child) -> Option<isize> {
+pub(crate) fn attach_child_job(_child: &Child) -> Option<isize> {
     None
 }
 
 #[cfg(windows)]
-fn close_job(job: isize) {
+pub(crate) fn close_job(job: isize) {
     use std::ffi::c_void;
     unsafe {
         let _ = CloseHandle(HANDLE(job as *mut c_void));
@@ -159,12 +166,14 @@ fn close_job(job: isize) {
 }
 
 #[cfg(not(windows))]
-fn close_job(_job: isize) {}
+pub(crate) fn close_job(_job: isize) {}
 
 impl Drop for FrpcManager {
     fn drop(&mut self) {
-        if let Some(job) = self.job.take() {
-            close_job(job);
+        for instance in &mut self.instances {
+            if let Some(job) = instance.job.take() {
+                close_job(job);
+            }
         }
     }
 }
@@ -177,8 +186,7 @@ impl FrpcManager {
         }
         Self {
             paths,
-            child: None,
-            job: None,
+            instances: Vec::new(),
             state: FrpcState::default(),
             logs: VecDeque::new(),
             dirty: false,
@@ -214,14 +222,13 @@ impl FrpcManager {
     }
 
     fn highest_installed(&self) -> Option<String> {
-        self.installed_versions(None)
+        self.scan_installed()
             .into_iter()
             .next()
             .map(|v| v.version)
     }
 
-    pub fn installed_versions(&self, configured: Option<&str>) -> Vec<InstalledVersion> {
-        let active = self.active_version(configured);
+    fn scan_installed(&self) -> Vec<InstalledVersion> {
         let mut list = Vec::new();
         if let Ok(entries) = fs::read_dir(self.paths.versions_dir()) {
             for entry in entries.flatten() {
@@ -238,7 +245,7 @@ impl FrpcManager {
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
                 list.push(InstalledVersion {
-                    active: active.as_deref() == Some(version.as_str()),
+                    active: false,
                     version,
                     path: exe.to_string_lossy().to_string(),
                     size: file_size(&exe),
@@ -246,6 +253,15 @@ impl FrpcManager {
             }
         }
         list.sort_by(|a, b| compare_versions(&b.version, &a.version));
+        list
+    }
+
+    pub fn installed_versions(&self, configured: Option<&str>) -> Vec<InstalledVersion> {
+        let active = self.active_version(configured);
+        let mut list = self.scan_installed();
+        for item in &mut list {
+            item.active = active.as_deref() == Some(item.version.as_str());
+        }
         list
     }
 
@@ -344,15 +360,18 @@ impl FrpcManager {
             }
         }
 
-        if cfg.server.addr.trim().is_empty() {
-            return Err("请先填写 frps 服务器地址".into());
-        }
         for proxy in cfg.proxies.iter().filter(|p| p.enabled) {
             let name = if proxy.name.trim().is_empty() {
                 format!("代理 {}", proxy.id)
             } else {
                 proxy.name.clone()
             };
+            if proxy.server_addr.trim().is_empty() {
+                return Err(format!("代理「{name}」未配置 frps 服务地址"));
+            }
+            if proxy.server_port == 0 {
+                return Err(format!("代理「{name}」的 frps 服务端口无效"));
+            }
             if proxy.local_port == 0 {
                 return Err(format!("代理「{name}」的本地端口无效"));
             }
@@ -374,62 +393,113 @@ impl FrpcManager {
             }
         }
 
-        let mut m = manager.lock().map_err(|_| "frpc 状态锁失败")?;
-        let version = m
-            .active_version(cfg.active_version.as_deref())
-            .ok_or_else(|| "尚未安装 frpc，请先在「系统设置」中下载或导入 frpc".to_string())?;
-        let exe = m.paths.version_exe(&version);
-        if !exe.exists() {
-            return Err("frpc 可执行文件不存在，请重新安装".into());
+        let groups = group_proxies(cfg);
+        if groups.is_empty() {
+            return Err("请至少启用一个代理".into());
         }
-        let config_path = write_runtime_config(&m.paths, cfg, &version)?;
+        let (version, exe, started_at, paths) = {
+            let mut m = manager.lock().map_err(|_| "frpc 状态锁失败")?;
+            let version = m
+                .active_version(cfg.active_version.as_deref())
+                .ok_or_else(|| "尚未安装 frpc，请先在「系统设置」中下载或导入 frpc".to_string())?;
+            let exe = m.paths.version_exe(&version);
+            if !exe.exists() {
+                return Err("frpc 可执行文件不存在，请重新安装".into());
+            }
+            if let Some(line) = m.append_log(
+                &format!("[GUI] 正在启动 frpc {version}（{} 个服务端）...", groups.len()),
+                None,
+            ) {
+                emit_event(app, "frpc.log", serde_json::to_value(line).unwrap_or(Value::Null));
+            }
+            (version, exe, chrono::Local::now().to_rfc3339(), m.paths.clone())
+        };
 
-        let line = m.append_log(&format!("[GUI] 正在启动 frpc {version} ..."), None);
-        if let Some(line) = line {
-            emit_event(app, "frpc.log", serde_json::to_value(line).unwrap_or(Value::Null));
+        let mut spawned = Vec::new();
+        let mut readers = Vec::new();
+        for (index, (server, proxies)) in groups.iter().enumerate() {
+            let mut group_cfg = cfg.clone();
+            group_cfg.server = server.clone();
+            group_cfg.proxies = proxies.clone();
+            let config_path = match write_runtime_config_named(
+                &paths,
+                &group_cfg,
+                &version,
+                &format!("frpc-{}", index + 1),
+            ) {
+                Ok(path) => path,
+                Err(error) => {
+                    cleanup_instances(&mut spawned);
+                    return Err(error);
+                }
+            };
+
+            let mut command = Command::new(&exe);
+            command
+                .arg("-c")
+                .arg(&config_path)
+                .current_dir(exe.parent().unwrap_or_else(|| std::path::Path::new(".")))
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            no_window(&mut command);
+
+            let mut child = match command.spawn() {
+                Ok(child) => child,
+                Err(error) => {
+                    cleanup_instances(&mut spawned);
+                    return Err(format!(
+                        "frpc 连接 {}:{} 启动失败：{error}",
+                        server.addr, server.port
+                    ));
+                }
+            };
+            let stdout = child.stdout.take();
+            let stderr = child.stderr.take();
+            let pid = child.id();
+            let job = attach_child_job(&child);
+            let server_key = format!("{}:{}", server.addr, server.port);
+            spawned.push(FrpcInstance {
+                pid,
+                child,
+                job,
+                started_at: started_at.clone(),
+                server_key: server_key.clone(),
+            });
+            readers.push((stdout, stderr, pid, server_key));
         }
 
-        let mut command = Command::new(&exe);
-        command
-            .arg("-c")
-            .arg(&config_path)
-            .current_dir(exe.parent().unwrap_or_else(|| std::path::Path::new(".")))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        no_window(&mut command);
-
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("frpc 启动失败：{e}"))?;
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let pid = child.id();
-        if let Some(job) = m.job.take() {
-            close_job(job);
-        }
-        m.job = attach_child_job(&child);
-        m.child = Some(child);
-        m.state = FrpcState {
+        let pid = spawned[0].pid;
+        let connections = groups
+            .iter()
+            .map(|(server, _)| (format!("{}:{}", server.addr, server.port), false))
+            .collect::<HashMap<_, _>>();
+        let state = FrpcState {
             running: true,
             pid: Some(pid),
-            started_at: Some(chrono::Local::now().to_rfc3339()),
+            started_at: Some(started_at),
             version: Some(version),
             exe_path: Some(exe.to_string_lossy().to_string()),
             dirty: false,
+            connections,
         };
-        m.dirty = false;
-        let state = m.state.clone();
-        drop(m);
+        {
+            let mut m = manager.lock().map_err(|_| "frpc 状态锁失败")?;
+            m.instances = spawned;
+            m.state = state.clone();
+            m.dirty = false;
+        }
 
         emit_event(app, "frpc.state", serde_json::to_value(&state).unwrap_or(Value::Null));
-        if let Some(stdout) = stdout {
-            spawn_reader(stdout, manager.clone(), app.clone());
+        for (stdout, stderr, pid, server_key) in readers {
+            if let Some(stdout) = stdout {
+                spawn_reader(stdout, manager.clone(), app.clone(), server_key.clone());
+            }
+            if let Some(stderr) = stderr {
+                spawn_reader(stderr, manager.clone(), app.clone(), server_key.clone());
+            }
+            spawn_monitor(manager.clone(), app.clone(), pid);
         }
-        if let Some(stderr) = stderr {
-            spawn_reader(stderr, manager.clone(), app.clone());
-        }
-        spawn_monitor(manager.clone(), app.clone(), pid);
 
         thread::sleep(Duration::from_millis(700));
         let current = manager
@@ -458,12 +528,12 @@ impl FrpcManager {
         if let Some(line) = m.append_log("[GUI] 正在停止 frpc ...", None) {
             emit_event(app, "frpc.log", serde_json::to_value(line).unwrap_or(Value::Null));
         }
-        if let Some(mut child) = m.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        if let Some(job) = m.job.take() {
-            close_job(job);
+        for mut instance in m.instances.drain(..) {
+            let _ = instance.child.kill();
+            let _ = instance.child.wait();
+            if let Some(job) = instance.job.take() {
+                close_job(job);
+            }
         }
         m.state = FrpcState::default();
         m.dirty = false;
@@ -484,6 +554,33 @@ impl FrpcManager {
     }
 }
 
+fn group_proxies(cfg: &AppConfig) -> Vec<(ServerConfig, Vec<ProxyConfig>)> {
+    let mut groups: Vec<(ServerConfig, Vec<ProxyConfig>)> = Vec::new();
+    for proxy in cfg.proxies.iter().filter(|p| p.enabled) {
+        let server = ServerConfig {
+            addr: proxy.server_addr.trim().to_string(),
+            port: proxy.server_port,
+            token: proxy.token.trim().to_string(),
+        };
+        if let Some(group) = groups.iter_mut().find(|(key, _)| key == &server) {
+            group.1.push(proxy.clone());
+        } else {
+            groups.push((server, vec![proxy.clone()]));
+        }
+    }
+    groups
+}
+
+fn cleanup_instances(instances: &mut Vec<FrpcInstance>) {
+    for mut instance in instances.drain(..) {
+        let _ = instance.child.kill();
+        let _ = instance.child.wait();
+        if let Some(job) = instance.job.take() {
+            close_job(job);
+        }
+    }
+}
+
 fn is_vhost_unsupported(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     lower.contains("vhost http port is not set") || lower.contains("vhost https port is not set")
@@ -493,17 +590,41 @@ fn spawn_reader<R: std::io::Read + Send + 'static>(
     reader: R,
     manager: Arc<Mutex<FrpcManager>>,
     app: AppHandle,
+    key: String,
 ) {
     thread::spawn(move || {
         let reader = BufReader::new(reader);
         for line in reader.lines().map_while(Result::ok) {
+            let mut state_update = None;
             let line = {
                 let mut guard = match manager.lock() {
                     Ok(g) => g,
                     Err(_) => break,
                 };
-                guard.append_log(&line, None)
+                let line = guard.append_log(&line, None);
+                if let Some(line) = &line {
+                    let lower = line.message.to_ascii_lowercase();
+                    let next = if lower.contains("login to server success") {
+                        Some(true)
+                    } else if lower.contains("connect to server error")
+                        || lower.contains("login to server failed")
+                    {
+                        Some(false)
+                    } else {
+                        None
+                    };
+                    if let Some(next) = next {
+                        if guard.state.connections.get(&key).copied() != Some(next) {
+                            guard.state.connections.insert(key.clone(), next);
+                            state_update = Some(guard.state.clone());
+                        }
+                    }
+                }
+                line
             };
+            if let Some(state) = state_update {
+                emit_event(&app, "frpc.state", serde_json::to_value(state).unwrap_or(Value::Null));
+            }
             if let Some(line) = line {
                 let vhost_unsupported = is_vhost_unsupported(&line.message);
                 emit_event(&app, "frpc.log", serde_json::to_value(line).unwrap_or(Value::Null));
@@ -524,27 +645,34 @@ fn spawn_monitor(manager: Arc<Mutex<FrpcManager>>, app: AppHandle, pid: u32) {
                 Ok(g) => g,
                 Err(_) => break,
             };
-            if guard.state.pid != Some(pid) || guard.child.is_none() {
+            let Some(index) = guard.instances.iter().position(|item| item.pid == pid) else {
                 break;
+            };
+            let mut exit_code = None;
+            if let Some(child) = guard.instances[index].child.try_wait().ok().flatten() {
+                exit_code = Some(child.code().unwrap_or(-1));
             }
-            if let Some(child) = guard.child.as_mut() {
-                match child.try_wait() {
-                    Ok(Some(status)) => {
-                        let code = status.code().unwrap_or(-1);
-                        guard.last_exit_code = Some(code);
-                        guard.child = None;
-                        guard.state = FrpcState::default();
-                        guard.dirty = false;
-                        let level = if code == 0 { "I" } else { "W" };
-                        let line = guard.append_log(
-                            &format!("[GUI] frpc 已退出（退出码 {code}）"),
-                            Some(level),
-                        );
-                        finished = Some((guard.state.clone(), line));
-                    }
-                    Ok(None) => {}
-                    Err(_) => {}
+            if let Some(code) = exit_code {
+                let mut instance = guard.instances.remove(index);
+                if let Some(job) = instance.job.take() {
+                    close_job(job);
                 }
+                guard.last_exit_code = Some(code);
+                guard.state.connections.remove(&instance.server_key);
+                if guard.instances.is_empty() {
+                    guard.state = FrpcState::default();
+                    guard.dirty = false;
+                } else {
+                    guard.state.pid = Some(guard.instances[0].pid);
+                    guard.state.started_at = Some(guard.instances[0].started_at.clone());
+                    guard.state.running = true;
+                }
+                let level = if code == 0 { "I" } else { "W" };
+                let line = guard.append_log(
+                    &format!("[GUI] frpc 连接进程已退出（PID {pid}，退出码 {code}）"),
+                    Some(level),
+                );
+                finished = Some((guard.state.clone(), line));
             }
         }
         if let Some((state, line)) = finished {
@@ -594,24 +722,19 @@ fn parse_log_line(raw: &str) -> LogLine {
     line
 }
 
-pub fn write_runtime_config(
+fn write_runtime_config_named(
     paths: &AppPaths,
     cfg: &AppConfig,
     version: &str,
+    name: &str,
 ) -> Result<std::path::PathBuf, String> {
     let use_toml = compare_versions(version, "0.52.0") != Ordering::Less || !is_parsable(version);
+    let toml_path = paths.toml_file().with_file_name(format!("{name}.toml"));
+    let ini_path = paths.ini_file().with_file_name(format!("{name}.ini"));
     let (path, alt, content) = if use_toml {
-        (
-            paths.toml_file(),
-            paths.ini_file(),
-            build_toml(cfg),
-        )
+        (toml_path, ini_path, build_toml(cfg))
     } else {
-        (
-            paths.ini_file(),
-            paths.toml_file(),
-            build_ini(cfg),
-        )
+        (ini_path, toml_path, build_ini(cfg))
     };
     if alt.exists() {
         let _ = fs::remove_file(alt);
@@ -642,6 +765,10 @@ pub fn build_toml(cfg: &AppConfig) -> String {
         out.push_str(&format!("type = {}\n", quote(&p.proxy_type)));
         out.push_str(&format!("localIP = {}\n", quote(&p.local_ip)));
         out.push_str(&format!("localPort = {}\n", p.local_port));
+        out.push_str(&format!(
+            "metadatas = {{ frpuiLocal = {} }}\n",
+            quote(&format!("{}:{}", p.local_ip, p.local_port))
+        ));
         if matches!(p.proxy_type.as_str(), "tcp" | "udp") {
             if let Some(port) = p.remote_port.filter(|v| *v > 0) {
                 out.push_str(&format!("remotePort = {port}\n"));
@@ -678,6 +805,10 @@ pub fn build_ini(cfg: &AppConfig) -> String {
         out.push_str(&format!("type = {}\n", p.proxy_type));
         out.push_str(&format!("local_ip = {}\n", p.local_ip));
         out.push_str(&format!("local_port = {}\n", p.local_port));
+        out.push_str(&format!(
+            "metadatas.frpuiLocal = {}:{}\n",
+            p.local_ip, p.local_port
+        ));
         if matches!(p.proxy_type.as_str(), "tcp" | "udp") {
             if let Some(port) = p.remote_port.filter(|v| *v > 0) {
                 out.push_str(&format!("remote_port = {port}\n"));

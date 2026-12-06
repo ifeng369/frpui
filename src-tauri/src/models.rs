@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -7,6 +8,10 @@ pub struct AppConfig {
     pub proxies: Vec<ProxyConfig>,
     pub settings: AppSettings,
     pub active_version: Option<String>,
+    pub active_frps_version: Option<String>,
+    pub enabled_modes: EnabledModes,
+    pub default_view: String,
+    pub frps: FrpsConfig,
     pub window: WindowInfo,
 }
 
@@ -17,12 +22,62 @@ impl Default for AppConfig {
             proxies: Vec::new(),
             settings: AppSettings::default(),
             active_version: None,
+            active_frps_version: None,
+            enabled_modes: EnabledModes::default(),
+            default_view: "frpc".into(),
+            frps: FrpsConfig::default(),
             window: WindowInfo::default(),
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EnabledModes {
+    pub frpc: bool,
+    pub frps: bool,
+}
+
+impl Default for EnabledModes {
+    fn default() -> Self {
+        Self {
+            frpc: true,
+            frps: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FrpsConfig {
+    pub bind_addr: String,
+    pub bind_port: u16,
+    pub token: String,
+    pub vhost_http_port: Option<u16>,
+    pub vhost_https_port: Option<u16>,
+    pub subdomain_host: String,
+    pub allow_ports: String,
+    pub max_ports_per_client: u32,
+    pub log_level: String,
+}
+
+impl Default for FrpsConfig {
+    fn default() -> Self {
+        Self {
+            bind_addr: "0.0.0.0".into(),
+            bind_port: 7000,
+            token: String::new(),
+            vhost_http_port: Some(8080),
+            vhost_https_port: Some(8443),
+            subdomain_host: String::new(),
+            allow_ports: String::new(),
+            max_ports_per_client: 0,
+            log_level: "info".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ServerConfig {
     pub addr: String,
@@ -40,13 +95,16 @@ impl Default for ServerConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProxyConfig {
     pub id: String,
     pub name: String,
     #[serde(rename = "type")]
     pub proxy_type: String,
+    pub server_addr: String,
+    pub server_port: u16,
+    pub token: String,
     pub local_ip: String,
     pub local_port: u16,
     pub remote_port: Option<u16>,
@@ -63,6 +121,9 @@ impl Default for ProxyConfig {
             id: random_id(),
             name: String::new(),
             proxy_type: "tcp".into(),
+            server_addr: String::new(),
+            server_port: 7000,
+            token: String::new(),
             local_ip: "127.0.0.1".into(),
             local_port: 0,
             remote_port: None,
@@ -83,6 +144,7 @@ pub struct AppSettings {
     pub auto_check_update: bool,
     pub auto_check_app_update: bool,
     pub auto_start_frpc: bool,
+    pub auto_start_frps: bool,
     pub auto_start_app: bool,
     pub download_proxy: String,
 }
@@ -93,6 +155,7 @@ impl Default for AppSettings {
             auto_check_update: true,
             auto_check_app_update: true,
             auto_start_frpc: false,
+            auto_start_frps: false,
             auto_start_app: false,
             download_proxy: DEFAULT_DOWNLOAD_PROXY.to_string(),
         }
@@ -144,6 +207,7 @@ pub struct FrpcState {
     pub version: Option<String>,
     pub exe_path: Option<String>,
     pub dirty: bool,
+    pub connections: HashMap<String, bool>,
 }
 
 impl Default for FrpcState {
@@ -155,6 +219,7 @@ impl Default for FrpcState {
             version: None,
             exe_path: None,
             dirty: false,
+            connections: HashMap::new(),
         }
     }
 }
@@ -334,11 +399,84 @@ impl Default for AppUpdateProgress {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FrpsChannel {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub proxy_type: String,
+    pub local_addr: String,
+    pub remote_addr: String,
+    pub client_addr: String,
+    pub status: String,
+    pub online: bool,
+    pub disabled: bool,
+    pub cur_conns: i64,
+    pub today_in: i64,
+    pub today_out: i64,
+    pub speed_in: i64,
+    pub speed_out: i64,
+    pub last_start_time: String,
+    pub last_close_time: String,
+    pub manual: bool,
+    #[serde(default)]
+    pub remote_port: Option<u16>,
+    #[serde(default)]
+    pub custom_domains: Vec<String>,
+    #[serde(default)]
+    pub subdomain: Option<String>,
+    pub disabled_at: Option<String>,
+}
+
+impl Default for FrpsChannel {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            proxy_type: "tcp".into(),
+            local_addr: String::new(),
+            remote_addr: String::new(),
+            client_addr: String::new(),
+            status: "offline".into(),
+            online: false,
+            disabled: false,
+            cur_conns: 0,
+            today_in: 0,
+            today_out: 0,
+            speed_in: 0,
+            speed_out: 0,
+            last_start_time: String::new(),
+            last_close_time: String::new(),
+            manual: false,
+            remote_port: None,
+            custom_domains: Vec::new(),
+            subdomain: None,
+            disabled_at: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChannelStore {
+    pub channels: Vec<FrpsChannel>,
+}
+
+impl Default for ChannelStore {
+    fn default() -> Self {
+        Self {
+            channels: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveConfigPayload {
     pub server: Option<ServerConfig>,
     pub proxies: Option<Vec<ProxyConfig>>,
     pub settings: Option<AppSettings>,
+    pub frps: Option<FrpsConfig>,
+    pub enabled_modes: Option<EnabledModes>,
+    pub default_view: Option<String>,
     #[serde(default = "default_true")]
     pub restart_if_running: bool,
 }

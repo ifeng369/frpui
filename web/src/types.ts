@@ -12,6 +12,9 @@ export interface ProxyConfig {
   id: string;
   name: string;
   type: ProxyType;
+  serverAddr: string;
+  serverPort: number;
+  token: string;
   localIp: string;
   localPort: number;
   remotePort: number | null;
@@ -26,8 +29,49 @@ export interface AppSettings {
   autoCheckUpdate: boolean;
   autoCheckAppUpdate: boolean;
   autoStartFrpc: boolean;
+  autoStartFrps: boolean;
   autoStartApp: boolean;
   downloadProxy: string;
+}
+
+export interface EnabledModes {
+  frpc: boolean;
+  frps: boolean;
+}
+
+export interface FrpsConfig {
+  bindAddr: string;
+  bindPort: number;
+  token: string;
+  vhostHttpPort: number | null;
+  vhostHttpsPort: number | null;
+  subdomainHost: string;
+  allowPorts: string;
+  maxPortsPerClient: number;
+  logLevel: string;
+}
+
+export interface FrpsChannel {
+  name: string;
+  type: ProxyType;
+  localAddr: string;
+  remoteAddr: string;
+  clientAddr: string;
+  status: string;
+  online: boolean;
+  disabled: boolean;
+  curConns: number;
+  todayIn: number;
+  todayOut: number;
+  speedIn: number;
+  speedOut: number;
+  lastStartTime: string;
+  lastCloseTime: string;
+  manual: boolean;
+  remotePort: number | null;
+  customDomains: string[];
+  subdomain: string | null;
+  disabledAt: string | null;
 }
 
 export interface InstalledVersion {
@@ -44,6 +88,7 @@ export interface FrpcState {
   version: string | null;
   exePath: string | null;
   dirty: boolean;
+  connections?: Record<string, boolean>;
 }
 
 export interface FrpcRelease {
@@ -86,9 +131,16 @@ export interface ConfigSnapshot {
   server: ServerConfig;
   proxies: ProxyConfig[];
   settings: AppSettings;
+  frps: FrpsConfig;
+  enabledModes: EnabledModes;
+  defaultView: 'frpc' | 'frps';
   activeVersion: string | null;
+  activeFrpsVersion: string | null;
   installed: InstalledVersion[];
+  installedFrps: InstalledVersion[];
   frpcState: FrpcState;
+  frpsState: FrpcState;
+  channels: FrpsChannel[];
   window: { maximized: boolean };
 }
 
@@ -97,6 +149,9 @@ export interface SaveResult {
   restarted: boolean;
   restartError: string | null;
   state: FrpcState;
+  frpsState?: FrpcState;
+  frpsRestarted?: boolean;
+  frpsRestartError?: string | null;
 }
 
 export interface ReleaseResult {
@@ -126,6 +181,8 @@ export interface DownloadResult {
   activated: boolean;
   activeVersion: string | null;
   installed: InstalledVersion[];
+  activeFrpsVersion?: string | null;
+  installedFrps?: InstalledVersion[];
 }
 
 export interface RefreshResult {

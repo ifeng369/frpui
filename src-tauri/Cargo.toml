@@ -24,6 +24,7 @@ tokio-util = "0.7"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 futures-util = "0.3"
 sha2 = "0.10"
+base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "6"
 regex = "1"

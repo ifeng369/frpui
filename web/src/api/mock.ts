@@ -47,6 +47,9 @@ const defaultProxies: ProxyConfig[] = [
     id: 'mock-tcp',
     name: 'tcp',
     type: 'tcp',
+    serverAddr: '47.23.33.51',
+    serverPort: 7000,
+    token: '',
     localIp: '192.168.3.11',
     localPort: 3306,
     remotePort: 13307,
@@ -60,6 +63,9 @@ const defaultProxies: ProxyConfig[] = [
     id: 'mock-http',
     name: 'http',
     type: 'http',
+    serverAddr: '47.23.33.51',
+    serverPort: 7000,
+    token: '',
     localIp: '192.168.31.200',
     localPort: 8080,
     remotePort: null,
@@ -77,6 +83,7 @@ let settings: AppSettings = {
   autoCheckUpdate: true,
   autoCheckAppUpdate: true,
   autoStartFrpc: false,
+  autoStartFrps: false,
   autoStartApp: false,
   downloadProxy: 'https://gh.ifeng369.top/'
 };
@@ -126,7 +133,52 @@ function snapshot(): ConfigSnapshot {
     settings: { ...settings },
     activeVersion,
     installed: installed.map((v) => ({ ...v, active: v.version === activeVersion })),
+    activeFrpsVersion: activeVersion,
+    installedFrps: installed.map((v) => ({ ...v, active: v.version === activeVersion })),
     frpcState: mockState(),
+    frpsState: {
+      ...mockState(),
+      running: true,
+      pid: 18433,
+      exePath: 'C:\\Users\\Administrator\\AppData\\Local\\FrpUI\\frps\\0.62.1\\frps.exe'
+    },
+    frps: {
+      bindAddr: '0.0.0.0',
+      bindPort: 7001,
+      token: '',
+      vhostHttpPort: 8080,
+      vhostHttpsPort: 8443,
+      subdomainHost: '',
+      allowPorts: '',
+      maxPortsPerClient: 0,
+      logLevel: 'info'
+    },
+    enabledModes: { frpc: true, frps: true },
+    defaultView: 'frpc',
+    channels: [
+      {
+        name: 'web-demo',
+        type: 'tcp',
+        localAddr: '127.0.0.1:80',
+        remoteAddr: '47.23.33.51:13307',
+        clientAddr: '192.168.31.200:52144',
+        status: 'online',
+        online: true,
+        disabled: false,
+        curConns: 2,
+        todayIn: 11534336,
+        todayOut: 23068672,
+        speedIn: 11264,
+        speedOut: 23068672,
+        lastStartTime: '',
+        lastCloseTime: '',
+        manual: false,
+        remotePort: 13307,
+        customDomains: [],
+        subdomain: null,
+        disabledAt: null
+      }
+    ],
     window: { maximized: false }
   };
 }

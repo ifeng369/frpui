@@ -1,6 +1,7 @@
 mod config;
 mod events;
 mod frpc;
+mod frps;
 mod models;
 mod paths;
 mod release;
@@ -8,8 +9,10 @@ mod self_update;
 
 use crate::events::emit_event;
 use crate::frpc::{compare_versions, FrpcManager};
+use crate::frps::FrpsManager;
 use crate::models::{
-    AppConfig, AppUpdateAsset, FrpcState, ProxyConfig, SaveConfigPayload,
+    AppConfig, AppUpdateAsset, ChannelStore, EnabledModes, FrpcState, ProxyConfig,
+    SaveConfigPayload,
 };
 use crate::paths::AppPaths;
 use serde::Deserialize;
@@ -27,6 +30,8 @@ pub struct AppState {
     paths: AppPaths,
     config: Mutex<AppConfig>,
     frpc: Arc<Mutex<FrpcManager>>,
+    frps: Arc<Mutex<FrpsManager>>,
+    channels: Arc<Mutex<ChannelStore>>,
     client: reqwest::Client,
     downloads: Mutex<HashMap<String, CancellationToken>>,
     ready_called: AtomicBool,
@@ -40,12 +45,15 @@ impl AppState {
     fn new() -> Self {
         let paths = AppPaths::new();
         let cfg = config::load(&paths);
+        let channels = frps::load_channels(&paths);
         let client = reqwest::Client::builder()
             .user_agent("FrpUI/1.0.0")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             frpc: Arc::new(Mutex::new(FrpcManager::new(paths.clone()))),
+            frps: Arc::new(Mutex::new(FrpsManager::new(paths.clone()))),
+            channels: Arc::new(Mutex::new(channels)),
             paths,
             config: Mutex::new(cfg),
             client,
@@ -72,6 +80,19 @@ impl AppState {
 
     fn versions_json(&self) -> Value {
         let cfg = self.config();
+        self.versions_for("frpc", &cfg)
+    }
+
+    fn versions_for(&self, target: &str, cfg: &AppConfig) -> Value {
+        if target == "frps" {
+            let guard = match self.frps.lock() {
+                Ok(g) => g,
+                Err(_) => return json!({ "activeVersion": null, "installed": [] }),
+            };
+            let active = guard.active_version(cfg.active_frps_version.as_deref());
+            let installed = guard.installed_versions(cfg.active_frps_version.as_deref());
+            return json!({ "activeVersion": active, "installed": installed });
+        }
         let guard = match self.frpc.lock() {
             Ok(g) => g,
             Err(_) => return json!({ "activeVersion": null, "installed": [] }),
@@ -91,13 +112,33 @@ impl AppState {
             ),
             Err(_) => (None, Vec::new(), FrpcState::default()),
         };
+        let (active_frps, installed_frps, frps_state) = match self.frps.lock() {
+            Ok(guard) => (
+                guard.active_version(cfg.active_frps_version.as_deref()),
+                guard.installed_versions(cfg.active_frps_version.as_deref()),
+                guard.state(),
+            ),
+            Err(_) => (None, Vec::new(), FrpcState::default()),
+        };
+        let channels = self
+            .channels
+            .lock()
+            .map(|g| g.channels.clone())
+            .unwrap_or_default();
         json!({
             "server": cfg.server,
             "proxies": cfg.proxies,
             "settings": cfg.settings,
+            "frps": cfg.frps,
+            "enabledModes": cfg.enabled_modes,
+            "defaultView": cfg.default_view,
             "activeVersion": active,
+            "activeFrpsVersion": active_frps,
             "installed": installed,
+            "installedFrps": installed_frps,
             "frpcState": frpc_state,
+            "frpsState": frps_state,
+            "channels": channels,
             "window": { "maximized": window.is_maximized().unwrap_or(false) }
         })
     }
@@ -150,6 +191,12 @@ fn validate_proxies(proxies: &[ProxyConfig]) -> Result<(), String> {
         }
         if !allowed.contains(&proxy.proxy_type.as_str()) {
             return Err(format!("不支持的代理类型：{}", proxy.proxy_type));
+        }
+        if proxy.enabled && proxy.server_addr.trim().is_empty() {
+            return Err(format!("代理「{}」需要填写服务地址", proxy.name));
+        }
+        if proxy.enabled && proxy.server_port == 0 {
+            return Err(format!("代理「{}」的服务端口无效", proxy.name));
         }
         if proxy.local_port == 0 {
             return Err(format!("代理「{}」的本地端口无效", proxy.name));
@@ -245,10 +292,21 @@ async fn rpc(
             let mut auto_started = false;
             let mut error = None;
             let running = state.frpc.lock().map(|g| g.is_running()).unwrap_or(false);
-            if cfg.settings.auto_start_frpc && !running {
+            if cfg.settings.auto_start_frpc && cfg.enabled_modes.frpc && !running {
                 match FrpcManager::start(&state.frpc, &cfg, &app) {
                     Ok(_) => auto_started = true,
                     Err(e) => error = Some(e),
+                }
+            }
+            let frps_running = state.frps.lock().map(|g| g.is_running()).unwrap_or(false);
+            if cfg.settings.auto_start_frps && cfg.enabled_modes.frps && !frps_running {
+                match FrpsManager::start(&state.frps, &cfg, &app, state.channels.clone()) {
+                    Ok(_) => auto_started = true,
+                    Err(e) => {
+                        if error.is_none() {
+                            error = Some(e);
+                        }
+                    }
                 }
             }
             let versions = state.versions_json();
@@ -263,10 +321,11 @@ async fn rpc(
         "config.save" => {
             let payload: SaveConfigPayload = serde_json::from_value(params)
                 .map_err(|e| format!("配置参数无效：{e}"))?;
-            let server = payload.server.ok_or_else(|| "缺少服务端配置".to_string())?;
-            let proxies = payload.proxies.unwrap_or_default();
-            validate_proxies(&proxies)?;
             let mut cfg = state.config();
+            let previous = cfg.clone();
+            let server = payload.server.unwrap_or_else(|| cfg.server.clone());
+            let proxies = payload.proxies.unwrap_or_else(|| cfg.proxies.clone());
+            validate_proxies(&proxies)?;
             cfg.server = server;
             cfg.proxies = proxies;
             if let Some(settings) = payload.settings {
@@ -274,6 +333,21 @@ async fn rpc(
                     apply_autostart(settings.auto_start_app)?;
                 }
                 cfg.settings = settings;
+            }
+            if let Some(frps) = payload.frps {
+                if frps.bind_port == 0 {
+                    return Err("frps 服务端口不能为空".into());
+                }
+                cfg.frps = frps;
+            }
+            if let Some(modes) = payload.enabled_modes {
+                if !modes.frpc && !modes.frps {
+                    return Err("客户端和服务端至少启用一个".into());
+                }
+                cfg.enabled_modes = modes;
+            }
+            if let Some(view) = payload.default_view {
+                cfg.default_view = if view == "frps" { "frps".into() } else { "frpc".into() };
             }
             state.save_config(&cfg)?;
 
@@ -287,18 +361,62 @@ async fn rpc(
                         Err(e) => restart_error = Some(e),
                     }
                 } else if let Ok(mut guard) = state.frpc.lock() {
-                    if let Some(next) = guard.mark_dirty() {
-                        drop(guard);
-                        emit_event(&app, "frpc.state", serde_json::to_value(next).unwrap_or(Value::Null));
+                    let frpc_changed = cfg.server != previous.server || cfg.proxies != previous.proxies;
+                    if frpc_changed {
+                        if let Some(next) = guard.mark_dirty() {
+                            drop(guard);
+                            emit_event(&app, "frpc.state", serde_json::to_value(next).unwrap_or(Value::Null));
+                        }
                     }
                 }
             }
+            if !cfg.enabled_modes.frpc {
+                if state.frpc.lock().map(|g| g.is_running()).unwrap_or(false) {
+                    let _ = FrpcManager::stop(&state.frpc, &app);
+                }
+            }
+            let frps_running = state.frps.lock().map(|g| g.is_running()).unwrap_or(false);
+            let mut frps_restarted = false;
+            let mut frps_restart_error = None;
+            if !cfg.enabled_modes.frps {
+                if frps_running {
+                    let _ = FrpsManager::stop(&state.frps, &app);
+                }
+            } else if frps_running {
+                if payload.restart_if_running {
+                    match FrpsManager::restart(
+                        &state.frps,
+                        &cfg,
+                        &app,
+                        state.channels.clone(),
+                    ) {
+                        Ok(_) => frps_restarted = true,
+                        Err(e) => frps_restart_error = Some(e),
+                    }
+                } else if let Ok(mut guard) = state.frps.lock() {
+                    let frps_changed = cfg.frps != previous.frps;
+                    if frps_changed {
+                        if let Some(next) = guard.mark_dirty() {
+                            drop(guard);
+                            emit_event(
+                                &app,
+                                "frps.state",
+                                serde_json::to_value(next).unwrap_or(Value::Null),
+                            );
+                        }
+                    }
+                }
+            }
+            let frps_state = state.frps.lock().map(|g| g.state()).unwrap_or_default();
             let frpc_state = state.frpc.lock().map(|g| g.state()).unwrap_or_default();
             Ok(json!({
                 "saved": true,
                 "restarted": restarted,
                 "restartError": restart_error,
-                "state": frpc_state
+                "frpsRestarted": frps_restarted,
+                "frpsRestartError": frps_restart_error,
+                "state": frpc_state,
+                "frpsState": frps_state
             }))
         }
         "app.update.check" => {
@@ -342,6 +460,7 @@ async fn rpc(
             let path = str_param(&params, "path").ok_or_else(|| "缺少更新包路径".to_string())?;
             self_update::install(&app, &state.paths, std::path::Path::new(&path))?;
             let _ = FrpcManager::stop(&state.frpc, &app);
+            let _ = FrpsManager::stop(&state.frps, &app);
             state.allow_close.store(true, AtomicOrdering::SeqCst);
             let handle = app.clone();
             std::thread::spawn(move || {
@@ -349,6 +468,150 @@ async fn rpc(
                 handle.exit(0);
             });
             Ok(json!({ "ok": true, "restarting": true }))
+        }
+        "modes.set" => {
+            let mut cfg = state.config();
+            let frpc = bool_param(&params, "frpc", cfg.enabled_modes.frpc);
+            let frps = bool_param(&params, "frps", cfg.enabled_modes.frps);
+            if !frpc && !frps {
+                return Err("客户端和服务端至少启用一个".into());
+            }
+            cfg.enabled_modes = EnabledModes { frpc, frps };
+            cfg.default_view = if cfg.default_view == "frps" && !frps { "frpc".into() } else { cfg.default_view.clone() };
+            state.save_config(&cfg)?;
+            if !frpc && state.frpc.lock().map(|g| g.is_running()).unwrap_or(false) {
+                let _ = FrpcManager::stop(&state.frpc, &app);
+            }
+            if !frps && state.frps.lock().map(|g| g.is_running()).unwrap_or(false) {
+                let _ = FrpsManager::stop(&state.frps, &app);
+            }
+            Ok(json!({ "ok": true, "enabledModes": cfg.enabled_modes, "defaultView": cfg.default_view }))
+        }
+        "frps.state" => Ok(serde_json::to_value(
+            state.frps.lock().map(|g| g.state()).unwrap_or_default(),
+        )
+        .unwrap_or(Value::Null)),
+        "frps.start" => {
+            let cfg = state.config();
+            let result = FrpsManager::start(&state.frps, &cfg, &app, state.channels.clone())?;
+            Ok(serde_json::to_value(result).unwrap_or(Value::Null))
+        }
+        "frps.stop" => {
+            let result = FrpsManager::stop(&state.frps, &app)?;
+            Ok(serde_json::to_value(result).unwrap_or(Value::Null))
+        }
+        "frps.restart" => {
+            let cfg = state.config();
+            let result = FrpsManager::restart(&state.frps, &cfg, &app, state.channels.clone())?;
+            Ok(serde_json::to_value(result).unwrap_or(Value::Null))
+        }
+        "frps.versions" => {
+            let cfg = state.config();
+            Ok(state.versions_for("frps", &cfg))
+        }
+        "frps.activate" => {
+            let version = str_param(&params, "version").ok_or_else(|| "缺少版本号".to_string())?;
+            if state.frps.lock().map(|g| g.is_running()).unwrap_or(false) {
+                FrpsManager::stop(&state.frps, &app)?;
+            }
+            let mut cfg = state.config();
+            if let Ok(mut guard) = state.frps.lock() {
+                guard.set_active_version(&mut cfg, &version)?;
+            }
+            state.save_config(&cfg)?;
+            Ok(state.versions_for("frps", &cfg))
+        }
+        "frps.remove" => {
+            let version = str_param(&params, "version").ok_or_else(|| "缺少版本号".to_string())?;
+            let mut cfg = state.config();
+            if let Ok(mut guard) = state.frps.lock() {
+                guard.remove_version(&mut cfg, &version)?;
+            }
+            state.save_config(&cfg)?;
+            Ok(state.versions_for("frps", &cfg))
+        }
+        "frps.import" => {
+            let paths = state.paths.clone();
+            let file = tokio::task::spawn_blocking(|| {
+                rfd::FileDialog::new()
+                    .set_title("选择 frps.exe 或 frp 发布包")
+                    .add_filter("frps 程序", &["exe"])
+                    .add_filter("压缩包", &["zip"])
+                    .add_filter("所有文件", &["*"])
+                    .pick_file()
+            })
+            .await
+            .map_err(|e| format!("打开文件选择器失败：{e}"))?;
+            let Some(file) = file else {
+                return Ok(json!({ "cancelled": true }));
+            };
+            let imported = tokio::task::spawn_blocking(move || {
+                release::import_local(&paths, &file, "frps")
+            })
+            .await
+            .map_err(|e| format!("导入失败：{e}"))??;
+            let mut cfg = state.config();
+            let active = state
+                .frps
+                .lock()
+                .ok()
+                .and_then(|g| g.active_version(cfg.active_frps_version.as_deref()));
+            if cfg.active_frps_version.as_deref().unwrap_or("").is_empty() || active.is_none() {
+                cfg.active_frps_version = Some(imported.clone());
+                state.save_config(&cfg)?;
+            }
+            Ok(json!({ "cancelled": false, "version": imported }))
+        }
+        "frps.channels" => Ok(serde_json::to_value(
+            state.channels.lock().map(|g| g.channels.clone()).unwrap_or_default(),
+        )
+        .unwrap_or(Value::Null)),
+        "frps.channel.setEnabled" => {
+            let name = str_param(&params, "name").ok_or_else(|| "缺少通道名称".to_string())?;
+            let enabled = bool_param(&params, "enabled", true);
+            let mut store = state.channels.lock().map_err(|_| "通道状态锁失败")?;
+            let mut result = None;
+            for channel in &mut store.channels {
+                if channel.name == name {
+                    channel.disabled = !enabled;
+                    channel.disabled_at = if enabled {
+                        None
+                    } else {
+                        Some(chrono::Local::now().to_rfc3339())
+                    };
+                    result = Some(channel.clone());
+                }
+            }
+            let channel = result.ok_or_else(|| "通道不存在".to_string())?;
+            frps::save_channels(&state.paths, &store);
+            drop(store);
+            emit_event(
+                &app,
+                "frps.channels",
+                serde_json::to_value(
+                    state.channels.lock().map(|g| g.channels.clone()).unwrap_or_default(),
+                )
+                .unwrap_or(Value::Null),
+            );
+            Ok(serde_json::to_value(channel).unwrap_or(Value::Null))
+        }
+        "frps.channel.detail" => {
+            let name = str_param(&params, "name").ok_or_else(|| "缺少通道名称".to_string())?;
+            let store = state.channels.lock().map_err(|_| "通道状态锁失败")?;
+            let channel = store
+                .channels
+                .iter()
+                .find(|c| c.name == name)
+                .cloned()
+                .ok_or_else(|| "通道不存在".to_string())?;
+            Ok(serde_json::to_value(channel).unwrap_or(Value::Null))
+        }
+        "frps.channel.forceClose" => {
+            let cfg = state.config();
+            if state.frps.lock().map(|g| g.is_running()).unwrap_or(false) {
+                FrpsManager::restart(&state.frps, &cfg, &app, state.channels.clone())?;
+            }
+            Ok(json!({ "ok": true }))
         }
         "frpc.state" => Ok(serde_json::to_value(
             state.frpc.lock().map(|g| g.state()).unwrap_or_default(),
@@ -416,7 +679,7 @@ async fn rpc(
             let Some(file) = file else {
                 return Ok(json!({ "cancelled": true }));
             };
-            let imported = tokio::task::spawn_blocking(move || release::import_local(&paths, &file))
+            let imported = tokio::task::spawn_blocking(move || release::import_local(&paths, &file, "frpc"))
                 .await
                 .map_err(|e| format!("导入失败：{e}"))??;
             let mut cfg = state.config();
@@ -461,6 +724,7 @@ async fn rpc(
         }
         "frpc.checkUpdate" => {
             let force = bool_param(&params, "force", true);
+            let target = str_param(&params, "target").unwrap_or_else(|| "frpc".into());
             let cfg = state.config();
             let (releases, cached, fetched_at) = release::get_releases(
                 &state.client,
@@ -474,11 +738,19 @@ async fn rpc(
                 .find(|r| !r.prerelease)
                 .cloned()
                 .or_else(|| releases.first().cloned());
-            let current = state
-                .frpc
-                .lock()
-                .ok()
-                .and_then(|g| g.active_version(cfg.active_version.as_deref()));
+            let current = if target == "frps" {
+                state
+                    .frps
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.active_version(cfg.active_frps_version.as_deref()))
+            } else {
+                state
+                    .frpc
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.active_version(cfg.active_version.as_deref()))
+            };
             let has_update = latest
                 .as_ref()
                 .map(|l| {
@@ -539,11 +811,14 @@ async fn rpc(
                 activated = true;
             }
             let versions = state.versions_json();
+            let frps_versions = state.versions_for("frps", &cfg);
             Ok(json!({
                 "version": installed_version,
                 "activated": activated,
                 "activeVersion": versions.get("activeVersion"),
-                "installed": versions.get("installed")
+                "installed": versions.get("installed"),
+                "activeFrpsVersion": frps_versions.get("activeVersion"),
+                "installedFrps": frps_versions.get("installed")
             }))
         }
         "frpc.cancelDownload" => {
@@ -562,24 +837,42 @@ async fn rpc(
                 .get("tail")
                 .and_then(Value::as_u64)
                 .unwrap_or(300) as usize;
-            let lines = state
-                .frpc
-                .lock()
-                .map(|g| g.recent_logs(tail))
-                .unwrap_or_default();
+            let target = str_param(&params, "target").unwrap_or_else(|| "frpc".into());
+            let (lines, path) = if target == "frps" {
+                (
+                    state.frps.lock().map(|g| g.recent_logs(tail)).unwrap_or_default(),
+                    state.paths.frps_log_file(),
+                )
+            } else {
+                (
+                    state.frpc.lock().map(|g| g.recent_logs(tail)).unwrap_or_default(),
+                    state.paths.log_file(),
+                )
+            };
             Ok(json!({
-                "path": state.paths.log_file().to_string_lossy(),
+                "path": path.to_string_lossy(),
                 "lines": lines
             }))
         }
         "logs.clear" => {
-            if let Ok(mut guard) = state.frpc.lock() {
+            let target = str_param(&params, "target").unwrap_or_else(|| "frpc".into());
+            if target == "frps" {
+                if let Ok(mut guard) = state.frps.lock() {
+                    guard.clear_logs();
+                }
+            } else if let Ok(mut guard) = state.frpc.lock() {
                 guard.clear_logs();
             }
             Ok(json!({ "ok": true }))
         }
         "logs.open" => {
-            open_path(&state.paths.log_file(), true)?;
+            let target = str_param(&params, "target").unwrap_or_else(|| "frpc".into());
+            let path = if target == "frps" {
+                state.paths.frps_log_file()
+            } else {
+                state.paths.log_file()
+            };
+            open_path(&path, true)?;
             Ok(json!({ "ok": true }))
         }
         "app.openDataDir" => {
@@ -590,6 +883,7 @@ async fn rpc(
             let which = str_param(&params, "which").unwrap_or_else(|| "data".into());
             let path = match which.as_str() {
                 "frpc" => state.paths.versions_dir(),
+                "frps" => state.paths.frps_versions_dir(),
                 "logs" => state.paths.logs_dir(),
                 _ => state.paths.root.clone(),
             };
@@ -614,6 +908,7 @@ async fn rpc(
         }
         "window.confirmClose" => {
             let _ = FrpcManager::stop(&state.frpc, &app);
+            let _ = FrpsManager::stop(&state.frps, &app);
             state.allow_close.store(true, AtomicOrdering::SeqCst);
             state.exit_prompt.store(false, AtomicOrdering::SeqCst);
             save_window_state(&window.as_ref().window(), &state);
@@ -667,6 +962,7 @@ async fn rpc(
         }
         "tray.quit" => {
             let _ = FrpcManager::stop(&state.frpc, &app);
+            let _ = FrpsManager::stop(&state.frps, &app);
             state.allow_close.store(true, AtomicOrdering::SeqCst);
             app.exit(0);
             Ok(json!({ "ok": true }))
@@ -937,6 +1233,7 @@ pub fn run() {
                 let state = window.app_handle().state::<AppState>();
                 if state.allow_close.load(AtomicOrdering::SeqCst) {
                     let _ = FrpcManager::stop(&state.frpc, window.app_handle());
+                    let _ = FrpsManager::stop(&state.frps, window.app_handle());
                     save_window_state(window, &state);
                     return;
                 }

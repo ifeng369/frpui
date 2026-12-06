@@ -51,7 +51,7 @@ function onBrandDrag(event: MouseEvent) {
 
 <style scoped>
 .sidebar {
-  width: 180px;
+  width: 170px;
   flex: none;
   display: flex;
   flex-direction: column;

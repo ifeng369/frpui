@@ -3,6 +3,8 @@ import { nextTick, onMounted } from 'vue';
 import TitleBar from '@/components/TitleBar.vue';
 import SideNav from '@/components/SideNav.vue';
 import TunnelView from '@/views/TunnelView.vue';
+import FrpsView from '@/views/FrpsView.vue';
+import ModeTabs from '@/components/ModeTabs.vue';
 import SettingsView from '@/views/SettingsView.vue';
 import AboutView from '@/views/AboutView.vue';
 import LogDrawer from '@/components/LogDrawer.vue';
@@ -41,7 +43,11 @@ onMounted(() => {
       <TitleBar />
       <div class="page-area">
         <div class="view-wrap">
-          <TunnelView v-if="state.page === 'tunnel'" />
+          <div v-if="state.page === 'tunnel'">
+            <ModeTabs v-if="state.enabledModes.frpc && state.enabledModes.frps" />
+            <TunnelView v-if="state.mode === 'frpc'" />
+            <FrpsView v-else />
+          </div>
           <SettingsView v-else-if="state.page === 'settings'" />
           <AboutView v-else />
         </div>

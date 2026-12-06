@@ -99,7 +99,7 @@ function levelClass(level: string) {
           <span class="log-title-icon"><TimeIcon /></span>
           <div>
             <div class="log-title-text">运行日志</div>
-            <div class="log-title-sub">frpc 实时输出</div>
+            <div class="log-title-sub">{{ state.logTarget }} 实时输出</div>
           </div>
         </div>
         <div class="log-actions">
@@ -125,7 +125,7 @@ function levelClass(level: string) {
 
       <div ref="bodyRef" class="log-body" @scroll="onScroll">
         <div v-if="!state.logs.length" class="log-empty">
-          暂无日志，启动 frpc 后这里会显示运行输出。
+          暂无日志，启动 {{ state.logTarget }} 后这里会显示运行输出。
         </div>
         <div v-for="(line, index) in state.logs" :key="index" class="log-line" :class="levelClass(line.level)">
           <span class="log-time">{{ line.time }}</span>

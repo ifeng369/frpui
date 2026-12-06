@@ -5,6 +5,8 @@ import type {
   DownloadResult,
   FrpcRelease,
   FrpcState,
+  FrpsChannel,
+  FrpsConfig,
   InstalledVersion,
   LogLine,
   ProxyConfig,
@@ -149,6 +151,22 @@ export const api = {
   ready: () => call<{ autoStarted: boolean; error: string | null }>('app.ready'),
   config: () => call<ConfigSnapshot>('config.get'),
   saveConfig: (payload: any) => call<SaveResult>('config.save', payload),
+  setModes: (frpc: boolean, frps: boolean) =>
+    call<{ ok: boolean; enabledModes: { frpc: boolean; frps: boolean }; defaultView: 'frpc' | 'frps' }>('modes.set', { frpc, frps }),
+  saveFrps: (frps: FrpsConfig, restartIfRunning = false) =>
+    call<SaveResult>('config.save', { frps, restartIfRunning }),
+  frpsStart: () => call<FrpcState>('frps.start', {}, 60000),
+  frpsStop: () => call<FrpcState>('frps.stop', {}, 60000),
+  frpsRestart: () => call<FrpcState>('frps.restart', {}, 90000),
+  frpsVersions: () => call<VersionsResult>('frps.versions'),
+  frpsActivate: (version: string) => call<VersionsResult>('frps.activate', { version }, 60000),
+  frpsRemove: (version: string) => call<VersionsResult>('frps.remove', { version }),
+  frpsImport: () => call<RefreshResult>('frps.import', {}, 0),
+  channels: () => call<FrpsChannel[]>('frps.channels'),
+  setChannelEnabled: (name: string, enabled: boolean) =>
+    call<FrpsChannel>('frps.channel.setEnabled', { name, enabled }),
+  channelDetail: (name: string) => call<FrpsChannel>('frps.channel.detail', { name }),
+  forceCloseChannel: () => call<{ ok: boolean }>('frps.channel.forceClose', {}, 90000),
   start: () => call<FrpcState>('frpc.start', {}, 60000),
   stop: () => call<FrpcState>('frpc.stop', {}, 60000),
   restart: () => call<FrpcState>('frpc.restart', {}, 90000),
@@ -158,7 +176,8 @@ export const api = {
   remove: (version: string) => call<VersionsResult>('frpc.remove', { version }),
   importLocal: () => call<RefreshResult>('frpc.import', {}, 0),
   releases: (force = false) => call<ReleaseResult>('frpc.releases', { force }, 60000),
-  checkUpdate: (force = true) => call<UpdateResult>('frpc.checkUpdate', { force }, 60000),
+  checkUpdate: (force = true, target: 'frpc' | 'frps' = 'frpc') =>
+    call<UpdateResult>('frpc.checkUpdate', { force, target }, 60000),
   download: (release: Pick<FrpcRelease, 'version' | 'downloadUrl' | 'size'>) =>
     call<DownloadResult>(
       'frpc.download',
@@ -166,9 +185,10 @@ export const api = {
       0
     ),
   cancelDownload: (version: string) => call<{ cancelled: boolean }>('frpc.cancelDownload', { version }),
-  logs: (tail = 400) => call<{ path: string; lines: LogLine[] }>('logs.read', { tail }),
-  clearLogs: () => call<{ ok: boolean }>('logs.clear'),
-  openLogs: () => call<{ ok: boolean }>('logs.open'),
+  logs: (tail = 400, target: 'frpc' | 'frps' = 'frpc') =>
+    call<{ path: string; lines: LogLine[] }>('logs.read', { tail, target }),
+  clearLogs: (target: 'frpc' | 'frps' = 'frpc') => call<{ ok: boolean }>('logs.clear', { target }),
+  openLogs: (target: 'frpc' | 'frps' = 'frpc') => call<{ ok: boolean }>('logs.open', { target }),
   openDataDir: () => call<{ ok: boolean }>('app.openDataDir'),
   openFolder: (which: 'data' | 'frpc' | 'logs') => call<{ ok: boolean }>('app.openFolder', { which }),
   openExternal: (url: string) => call<{ ok: boolean }>('shell.open', { url }),

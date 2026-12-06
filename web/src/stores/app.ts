@@ -10,6 +10,8 @@ import type {
   DownloadProgress,
   FrpcRelease,
   FrpcState,
+  FrpsChannel,
+  FrpsConfig,
   InstalledVersion,
   LogLine,
   PageKey,
@@ -37,11 +39,37 @@ export const state = reactive({
     autoCheckUpdate: true,
     autoCheckAppUpdate: true,
     autoStartFrpc: false,
+    autoStartFrps: false,
     autoStartApp: false,
     downloadProxy: 'https://gh.ifeng369.top/'
   } as AppSettings,
   installed: [] as InstalledVersion[],
   activeVersion: null as string | null,
+  installedFrps: [] as InstalledVersion[],
+  activeFrpsVersion: null as string | null,
+  enabledModes: { frpc: true, frps: false },
+  defaultView: 'frpc' as 'frpc' | 'frps',
+  mode: 'frpc' as 'frpc' | 'frps',
+  frps: {
+    bindAddr: '0.0.0.0',
+    bindPort: 7000,
+    token: '',
+    vhostHttpPort: 8080,
+    vhostHttpsPort: 8443,
+    subdomainHost: '',
+    allowPorts: '',
+    maxPortsPerClient: 0,
+    logLevel: 'info'
+  } as FrpsConfig,
+  frpsState: {
+    running: false,
+    pid: null,
+    startedAt: null,
+    version: null,
+    exePath: null,
+    dirty: false
+  } as FrpcState,
+  channels: [] as FrpsChannel[],
   frpc: {
     running: false,
     pid: null,
@@ -61,6 +89,7 @@ export const state = reactive({
   logs: [] as LogLine[],
   logsPath: '',
   logOpen: false,
+  logTarget: 'frpc' as 'frpc' | 'frps',
   downloads: {} as Record<string, DownloadProgress>,
   busy: { start: false, stop: false, restart: false, save: false },
   appUpdate: null as AppUpdateResult | null,
@@ -81,13 +110,34 @@ function applySnapshot(snapshot: ConfigSnapshot) {
   state.settings = { ...snapshot.settings };
   state.installed = snapshot.installed ?? [];
   state.activeVersion = snapshot.activeVersion;
+  state.installedFrps = snapshot.installedFrps ?? [];
+  state.activeFrpsVersion = snapshot.activeFrpsVersion;
+  state.frps = { ...snapshot.frps };
+  state.enabledModes = { ...snapshot.enabledModes };
+  state.defaultView = snapshot.defaultView === 'frps' ? 'frps' : 'frpc';
+  state.mode =
+    state.enabledModes.frps && !state.enabledModes.frpc
+      ? 'frps'
+      : state.enabledModes.frps && state.defaultView === 'frps'
+        ? 'frps'
+        : 'frpc';
+  state.channels = snapshot.channels ?? [];
   state.frpc = snapshot.frpcState;
+  state.frpsState = snapshot.frpsState;
   state.maximized = !!snapshot.window?.maximized;
 }
 
 function bindEvents() {
   on('frpc.state', (next: FrpcState) => {
     state.frpc = next;
+  });
+
+  on('frps.state', (next: FrpcState) => {
+    state.frpsState = next;
+  });
+
+  on('frps.channels', (next: FrpsChannel[] | { channels?: FrpsChannel[] }) => {
+    state.channels = Array.isArray(next) ? next : next?.channels ?? [];
   });
 
   on('frpc.log', (line: LogLine) => {
@@ -263,6 +313,113 @@ export async function updateSettings(patch: Partial<AppSettings>) {
   }
 }
 
+export function setMode(mode: 'frpc' | 'frps') {
+  state.mode = mode;
+  state.defaultView = mode;
+  void api.saveConfig({ defaultView: mode, restartIfRunning: false }).catch(() => {});
+}
+
+export async function updateModes(frpc: boolean, frps: boolean) {
+  if (!frpc && !frps) {
+    MessagePlugin.warning('客户端和服务端至少启用一个');
+    return false;
+  }
+  try {
+    const result = await api.setModes(frpc, frps);
+    state.enabledModes = { ...result.enabledModes };
+    state.defaultView = result.defaultView;
+    if (!frps && state.mode === 'frps') state.mode = 'frpc';
+    if (!frpc && state.mode === 'frpc') state.mode = 'frps';
+    MessagePlugin.success('运行模式已更新');
+    return true;
+  } catch (error) {
+    MessagePlugin.error(errorMessage(error));
+    return false;
+  }
+}
+
+export async function saveFrps(restart = false) {
+  try {
+    const result = await api.saveFrps({ ...state.frps }, restart);
+    if (result.frpsState) state.frpsState = result.frpsState as FrpcState;
+    return true;
+  } catch (error) {
+    MessagePlugin.error(errorMessage(error));
+    return false;
+  }
+}
+
+async function ensureFrpsInstalled() {
+  if (state.installedFrps.length > 0) return;
+  if (!state.releasesLoaded || !state.latestRelease) await loadReleases(false);
+  const latest = state.latestRelease ?? state.releases.find((r) => !r.prerelease) ?? state.releases[0];
+  if (!latest) throw new Error(state.releasesError || '未找到可用的 frps 版本');
+  MessagePlugin.info(`未安装 frps，正在自动下载 v${latest.version}…`);
+  const result = await api.download(latest);
+  state.installedFrps = result.installedFrps ?? state.installedFrps;
+  state.activeFrpsVersion = result.activeFrpsVersion ?? state.activeFrpsVersion;
+  if (!state.installedFrps.length) {
+    const versions = await api.frpsVersions();
+    state.installedFrps = versions.installed;
+    state.activeFrpsVersion = versions.activeVersion;
+  }
+}
+
+export async function startFrps() {
+  if (state.busy.start) return;
+  state.busy.start = true;
+  try {
+    await saveFrps(false);
+    await ensureFrpsInstalled();
+    state.frpsState = await api.frpsStart();
+    MessagePlugin.success('frps 已启动');
+  } catch (error) {
+    MessagePlugin.error({ content: errorMessage(error), duration: 6000 });
+  } finally {
+    state.busy.start = false;
+  }
+}
+
+export async function stopFrps() {
+  if (state.busy.stop) return;
+  state.busy.stop = true;
+  try {
+    state.frpsState = await api.frpsStop();
+    MessagePlugin.success('frps 已停止');
+  } catch (error) {
+    MessagePlugin.error(errorMessage(error));
+  } finally {
+    state.busy.stop = false;
+  }
+}
+
+export async function restartFrps() {
+  if (state.busy.restart) return;
+  state.busy.restart = true;
+  try {
+    await saveFrps(false);
+    state.frpsState = await api.frpsRestart();
+    MessagePlugin.success('frps 已重启');
+  } catch (error) {
+    MessagePlugin.error(errorMessage(error));
+  } finally {
+    state.busy.restart = false;
+  }
+}
+
+export async function toggleChannel(channel: FrpsChannel, enabled: boolean) {
+  const previous = channel.disabled;
+  channel.disabled = !enabled;
+  try {
+    const next = await api.setChannelEnabled(channel.name, enabled);
+    Object.assign(channel, next);
+    MessagePlugin.success(enabled ? '通道已启用' : '通道已停用');
+  } catch (error) {
+    channel.disabled = previous;
+    MessagePlugin.error(errorMessage(error));
+  }
+}
+
 async function ensureFrpcInstalled() {
   if (state.installed.length > 0) return;
 
@@ -364,7 +521,7 @@ export async function checkUpdate(silent = true, force = false) {
   if (state.checkingUpdate) return;
   state.checkingUpdate = true;
   try {
-    const result = await api.checkUpdate(force);
+    const result = await api.checkUpdate(force, state.mode);
     state.update = result;
     if (!silent) {
       if (result.hasUpdate) {
@@ -372,7 +529,7 @@ export async function checkUpdate(silent = true, force = false) {
       } else if (result.currentVersion) {
         MessagePlugin.success('当前已是最新版本');
       } else {
-        MessagePlugin.warning('尚未安装 frpc，请先下载一个版本');
+        MessagePlugin.warning('尚未安装 frp 核心，请先下载一个版本');
       }
     }
   } catch (error) {
@@ -481,7 +638,9 @@ export async function downloadRelease(release: FrpcRelease) {
     const result = await api.download(release);
     state.installed = result.installed;
     state.activeVersion = result.activeVersion;
-    MessagePlugin.success(`frpc v${result.version} 安装完成`);
+    if (result.installedFrps) state.installedFrps = result.installedFrps;
+    if (result.activeFrpsVersion) state.activeFrpsVersion = result.activeFrpsVersion;
+    MessagePlugin.success(`frp v${result.version} 安装完成`);
   } catch (error) {
     MessagePlugin.error({ content: `下载失败：${errorMessage(error)}`, duration: 6000 });
   } finally {
@@ -545,14 +704,15 @@ export async function copyText(text: string, label = '已复制') {
   }
 }
 
-export async function openLogs() {
+export async function openLogs(target: 'frpc' | 'frps' = 'frpc') {
+  state.logTarget = target === 'frps' ? 'frps' : 'frpc';
   state.logOpen = true;
   await loadLogs();
 }
 
 export async function loadLogs(tail = 400) {
   try {
-    const result = await api.logs(tail);
+    const result = await api.logs(tail, state.logTarget);
     state.logsPath = result.path;
     state.logs = result.lines;
   } catch {
@@ -562,7 +722,7 @@ export async function loadLogs(tail = 400) {
 
 export async function clearLogs() {
   try {
-    await api.clearLogs();
+    await api.clearLogs(state.logTarget);
     state.logs = [];
     MessagePlugin.success('日志已清空');
   } catch (error) {

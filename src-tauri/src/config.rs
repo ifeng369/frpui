@@ -42,6 +42,32 @@ pub fn normalize(cfg: &mut AppConfig) {
     }
     cfg.server.token = cfg.server.token.trim().to_string();
 
+    if !cfg.enabled_modes.frpc && !cfg.enabled_modes.frps {
+        cfg.enabled_modes.frpc = true;
+    }
+    if cfg.default_view != "frps" {
+        cfg.default_view = "frpc".into();
+    }
+    cfg.frps.bind_addr = cfg.frps.bind_addr.trim().to_string();
+    if cfg.frps.bind_addr.is_empty() {
+        cfg.frps.bind_addr = "0.0.0.0".into();
+    }
+    if cfg.frps.bind_port == 0 {
+        cfg.frps.bind_port = 7000;
+    }
+    cfg.frps.token = cfg.frps.token.trim().to_string();
+    cfg.frps.subdomain_host = cfg.frps.subdomain_host.trim().to_string();
+    cfg.frps.allow_ports = cfg.frps.allow_ports.trim().to_string();
+    if cfg.frps.vhost_http_port == Some(0) {
+        cfg.frps.vhost_http_port = None;
+    }
+    if cfg.frps.vhost_https_port == Some(0) {
+        cfg.frps.vhost_https_port = None;
+    }
+    if cfg.frps.log_level.trim().is_empty() {
+        cfg.frps.log_level = "info".into();
+    }
+
     for proxy in &mut cfg.proxies {
         if proxy.id.trim().is_empty() {
             proxy.id = crate::models::random_id();
@@ -51,6 +77,17 @@ pub fn normalize(cfg: &mut AppConfig) {
             proxy.proxy_type = "tcp".into();
         }
         proxy.proxy_type = proxy.proxy_type.trim().to_lowercase();
+        if proxy.server_addr.trim().is_empty() {
+            proxy.server_addr = cfg.server.addr.clone();
+            proxy.server_port = cfg.server.port;
+            proxy.token = cfg.server.token.clone();
+        } else {
+            proxy.server_addr = proxy.server_addr.trim().to_string();
+            if proxy.server_port == 0 {
+                proxy.server_port = 7000;
+            }
+            proxy.token = proxy.token.trim().to_string();
+        }
         proxy.local_ip = if proxy.local_ip.trim().is_empty() {
             "127.0.0.1".into()
         } else {
@@ -88,6 +125,11 @@ pub fn normalize(cfg: &mut AppConfig) {
     cfg.settings.download_proxy = cfg.settings.download_proxy.trim().to_string();
     if cfg.settings.download_proxy.is_empty() {
         cfg.settings.download_proxy = DEFAULT_DOWNLOAD_PROXY.to_string();
+    }
+    if cfg.settings.auto_start_frpc != cfg.settings.auto_start_frps {
+        let enabled = cfg.settings.auto_start_frpc || cfg.settings.auto_start_frps;
+        cfg.settings.auto_start_frpc = enabled;
+        cfg.settings.auto_start_frps = enabled;
     }
     if cfg.window.size_version < 5 {
         cfg.window.width = 900;

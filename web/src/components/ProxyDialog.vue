@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { MessagePlugin } from 'tdesign-vue-next';
+import { state } from '@/stores/app';
 import type { ProxyConfig, ProxyType } from '@/types';
 
 const props = defineProps<{
@@ -38,6 +39,9 @@ function blank(): ProxyConfig {
     id: newId(),
     name: '',
     type: 'tcp',
+    serverAddr: state.server.addr,
+    serverPort: state.server.port || 7000,
+    token: state.server.token,
     localIp: '127.0.0.1',
     localPort: 0,
     remotePort: null,
@@ -51,6 +55,7 @@ function blank(): ProxyConfig {
 
 const form = reactive<ProxyConfig>(blank());
 const portText = ref('');
+const serverPortText = ref('');
 const remotePortText = ref('');
 const domainsText = ref('');
 const errors = reactive<Record<string, string>>({});
@@ -65,6 +70,7 @@ function reset() {
   });
 
   portText.value = source.localPort ? String(source.localPort) : '';
+  serverPortText.value = source.serverPort ? String(source.serverPort) : '7000';
   remotePortText.value = source.remotePort ? String(source.remotePort) : '';
   domainsText.value = (source.customDomains ?? []).join(', ');
 }
@@ -107,6 +113,12 @@ function validate(): ProxyConfig | null {
   else if ((props.usedNames ?? []).some((name) => name.toLowerCase() === form.name.trim().toLowerCase()))
     errors.name = '该名称已存在，请换一个';
 
+  if (!form.serverAddr.trim()) errors.serverAddr = '请填写 frps 服务地址';
+  else if (/\s/.test(form.serverAddr)) errors.serverAddr = '服务地址中不能包含空格';
+
+  const serverPort = parsePort(serverPortText.value);
+  if (!serverPort) errors.serverPort = '服务端口必须在 1 - 65535 之间';
+
   if (!form.localIp.trim()) errors.localIp = '请填写本地 IP';
   else if (/\s/.test(form.localIp)) errors.localIp = 'IP 中不能包含空格';
 
@@ -145,6 +157,9 @@ function validate(): ProxyConfig | null {
   return {
     ...form,
     name: form.name.trim(),
+    serverAddr: form.serverAddr.trim(),
+    serverPort: serverPort as number,
+    token: form.token.trim(),
     localIp: form.localIp.trim(),
     localPort: localPort as number,
     remotePort,
@@ -195,6 +210,35 @@ function submit() {
       <div class="form-item">
         <label>代理类型</label>
         <t-select v-model="form.type" :options="typeOptions" />
+      </div>
+
+      <div class="form-row span-2 server-row">
+        <div class="form-item">
+          <label>服务地址</label>
+          <t-input
+            v-model="form.serverAddr"
+            placeholder="例如 127.0.0.1"
+            :status="errors.serverAddr ? 'error' : undefined"
+            :tips="errors.serverAddr"
+          />
+        </div>
+        <div class="form-item">
+          <label>服务端口</label>
+          <t-input
+            v-model="serverPortText"
+            placeholder="7000"
+            :status="errors.serverPort ? 'error' : undefined"
+            :tips="errors.serverPort"
+          />
+        </div>
+        <div class="form-item">
+          <label>Token</label>
+          <t-input
+            v-model="form.token"
+            type="password"
+            placeholder="服务端 Token（可选）"
+          />
+        </div>
       </div>
 
       <div class="form-row span-2" :class="isPortType ? 'cols-3' : 'cols-2'">
@@ -320,6 +364,10 @@ function submit() {
 
 .form-row.cols-3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.server-row {
+  grid-template-columns: minmax(0, 1fr) 96px minmax(0, 1fr);
 }
 
 .form-item {

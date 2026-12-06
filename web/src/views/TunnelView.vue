@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next';
+import { computed, ref } from 'vue';
+import { DialogPlugin } from 'tdesign-vue-next';
 import {
   AddIcon,
   CopyIcon,
@@ -17,7 +17,6 @@ import {
   copyText,
   openLogs,
   restartFrpc,
-  saveServer,
   startFrpc,
   state,
   stopFrpc,
@@ -25,61 +24,6 @@ import {
   updateProxies
 } from '@/stores/app';
 import type { ProxyConfig } from '@/types';
-
-const addrText = ref(state.server.addr);
-watch(
-  () => state.server.addr,
-  (value) => {
-    if (value !== addrText.value) addrText.value = value;
-  }
-);
-
-function commitAddr() {
-  const value = addrText.value.trim();
-  if (value === state.server.addr) return;
-  state.server.addr = value;
-  addrText.value = value;
-  void saveServer();
-}
-
-const portText = ref(String(state.server.port));
-watch(
-  () => state.server.port,
-  (value) => {
-    if (String(value) !== portText.value) portText.value = String(value);
-  }
-);
-
-function commitPort() {
-  const value = Number(portText.value);
-  if (!Number.isFinite(value) || value < 1 || value > 65535) {
-    MessagePlugin.warning('端口需在 1 - 65535 之间');
-    portText.value = String(state.server.port);
-    return;
-  }
-  const port = Math.floor(value);
-  if (port === state.server.port) {
-    portText.value = String(port);
-    return;
-  }
-  state.server.port = port;
-  portText.value = String(port);
-  void saveServer();
-}
-
-const tokenText = ref(state.server.token);
-watch(
-  () => state.server.token,
-  (value) => {
-    if (value !== tokenText.value) tokenText.value = value;
-  }
-);
-
-function commitToken() {
-  if (tokenText.value === state.server.token) return;
-  state.server.token = tokenText.value;
-  void saveServer();
-}
 
 const dialogVisible = ref(false);
 const editingProxy = ref<ProxyConfig | null>(null);
@@ -148,6 +92,10 @@ function confirmStopFrpc() {
   });
 }
 
+function proxyOnline(proxy: ProxyConfig) {
+  return proxy.enabled && !!state.frpc.connections?.[`${proxy.serverAddr}:${proxy.serverPort}`];
+}
+
 function typeClass(type: string) {
   return `type-${type}`;
 }
@@ -163,7 +111,7 @@ function localAddress(proxy: ProxyConfig) {
 function remoteAddress(proxy: ProxyConfig) {
   if (proxy.type === 'tcp' || proxy.type === 'udp') {
     if (!proxy.remotePort) return '未设置远程端口';
-    return state.server.addr ? `${state.server.addr}:${proxy.remotePort}` : `远程端口 ${proxy.remotePort}`;
+    return proxy.serverAddr ? `${proxy.serverAddr}:${proxy.remotePort}` : `远程端口 ${proxy.remotePort}`;
   }
 
   if (proxy.type === 'http' || proxy.type === 'https') {
@@ -198,7 +146,7 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 
     <div class="card frps-card">
       <div class="card-head">
-        <div class="card-title">frps服务</div>
+        <div class="card-title">frpc服务</div>
         <div class="head-actions">
           <span class="runtime" :class="{ on: state.frpc.running }">
             <span class="runtime-dot"></span>
@@ -214,7 +162,7 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
           >
             重启生效
           </t-button>
-          <t-button variant="text" theme="primary" size="small" @click="openLogs">
+          <t-button variant="text" theme="primary" size="small" @click="openLogs('frpc')">
             <template #icon><TimeIcon /></template>
             日志
           </t-button>
@@ -228,55 +176,26 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
             <template #icon><PlayCircleIcon /></template>
             启动
           </t-button>
-          <t-button
-            v-else
-            theme="danger"
-            variant="outline"
-            size="small"
-            :loading="state.busy.stop"
-            @click="confirmStopFrpc"
-          >
-            <template #icon><StopCircleIcon /></template>
-            停止
-          </t-button>
-        </div>
-      </div>
-
-      <div class="server-fields">
-        <div class="field addr">
-          <span class="field-label">地址</span>
-          <t-input
-            v-model="addrText"
-            size="small"
-            borderless
-            placeholder="frps 服务器地址"
-            @blur="commitAddr"
-            @enter="commitAddr"
-          />
-        </div>
-        <div class="field port">
-          <span class="field-label">端口</span>
-          <t-input
-            v-model="portText"
-            size="small"
-            borderless
-            align="center"
-            placeholder="7000"
-            @blur="commitPort"
-            @enter="commitPort"
-          />
-        </div>
-        <div class="field token">
-          <span class="field-label">Token</span>
-          <t-input
-            v-model="tokenText"
-            size="small"
-            type="password"
-            borderless
-            placeholder="服务端认证token(选填)"
-            @blur="commitToken"
-            @enter="commitToken"
-          />
+          <template v-else>
+            <t-button
+              variant="outline"
+              size="small"
+              :loading="state.busy.restart"
+              @click="restartFrpc"
+            >
+              重启
+            </t-button>
+            <t-button
+              theme="danger"
+              variant="outline"
+              size="small"
+              :loading="state.busy.stop"
+              @click="confirmStopFrpc"
+            >
+              <template #icon><StopCircleIcon /></template>
+              停止
+            </t-button>
+          </template>
         </div>
       </div>
 
@@ -304,7 +223,14 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
       <div v-if="state.proxies.length" class="proxy-list">
         <div v-for="proxy in state.proxies" :key="proxy.id" class="proxy-row" :class="{ disabled: !proxy.enabled }">
           <div class="type-badge" :class="typeClass(proxy.type)">{{ typeLabel(proxy.type) }}</div>
-          <div class="proxy-name" :title="proxy.name">{{ proxy.name }}</div>
+          <div class="proxy-name" :title="proxy.name">
+            <span class="name-label">名称</span>
+            <span class="proxy-name-text">{{ proxy.name }}</span>
+          </div>
+          <div class="proxy-server-block" :title="`${proxy.serverAddr}:${proxy.serverPort}`">
+            <span class="server-label">服务地址</span>
+            <span class="proxy-server">{{ proxy.serverAddr }}:{{ proxy.serverPort }}</span>
+          </div>
 
           <div class="addr-block local">
             <div class="addr-label">本地</div>
@@ -330,6 +256,19 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
                 <CopyIcon />
               </button>
             </div>
+          </div>
+
+          <div class="proxy-stats">
+            <t-tag
+              size="small"
+              variant="light"
+              :theme="proxyOnline(proxy) ? 'success' : 'default'"
+            >
+              {{ proxyOnline(proxy) ? '在线' : '离线' }}
+            </t-tag>
+            <span class="stat">上传 <b>-</b></span>
+            <span class="stat">下载 <b>-</b></span>
+            <span class="stat">总计 <b>-</b></span>
           </div>
 
           <div class="proxy-actions">
@@ -385,7 +324,11 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 
 .frps-card,
 .proxies-card {
-  padding: 17px 20px 20px;
+  padding: 20px;
+}
+
+.frps-card .card-head {
+  margin-bottom: 0;
 }
 
 .proxies-card {
@@ -633,8 +576,43 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
   flex: 1 1 0;
   width: auto;
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.proxy-server-block {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.name-label,
+.server-label {
+  flex: none;
+  font-size: 11.5px;
+  color: #9aa3b2;
+}
+
+.proxy-name-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 13px;
-  color: #4e5969;
+  color: #1f2329;
+}
+
+.proxy-server {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: #1f2329;
+  font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -715,15 +693,37 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
   background: #00a870;
 }
 
+.proxy-stats {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+  font-size: 12px;
+  color: #8a94a6;
+  white-space: nowrap;
+}
+
+.proxy-stats b {
+  font-weight: 400;
+  color: #8a94a6;
+}
+
+.proxy-stats :deep(.t-tag) {
+  height: 20px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+
 @media (max-width: 900px) {
   .proxy-row {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
     grid-template-areas:
-      'type name name actions'
-      'type local remote actions';
+      'type name server actions'
+      'type local remote actions'
+      'type stats stats actions';
     column-gap: 10px;
-    row-gap: 4px;
+    row-gap: 3px;
     padding: 10px 12px;
   }
 
@@ -734,6 +734,11 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 
   .proxy-name {
     grid-area: name;
+  }
+
+  .proxy-server-block {
+    grid-area: server;
+    gap: 4px;
   }
 
   .proxy-actions {
@@ -755,6 +760,10 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 
   .addr-block.remote {
     grid-area: remote;
+  }
+
+  .proxy-stats {
+    grid-area: stats;
   }
 
   .addr-label {

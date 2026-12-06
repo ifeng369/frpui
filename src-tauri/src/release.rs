@@ -327,14 +327,26 @@ pub async fn download_and_install(
         .await
         .map_err(|e| format!("解压失败：{e}"))??;
 
-        let frpc = find_file(&extract_dir, "frpc.exe")
-            .ok_or_else(|| "下载包中未找到 frpc.exe".to_string())?;
+        let frpc = find_file(&extract_dir, "frpc.exe");
+        let frps = find_file(&extract_dir, "frps.exe");
+        if frpc.is_none() && frps.is_none() {
+            return Err("下载包中未找到 frpc.exe 或 frps.exe".to_string());
+        }
         let target_dir = paths.version_dir(&clean);
         fs::create_dir_all(&target_dir).map_err(|e| format!("创建版本目录失败：{e}"))?;
-        fs::copy(&frpc, target_dir.join("frpc.exe"))
-            .map_err(|e| format!("安装 frpc.exe 失败：{e}"))?;
+        if let Some(frpc) = frpc {
+            fs::copy(&frpc, target_dir.join("frpc.exe"))
+                .map_err(|e| format!("安装 frpc.exe 失败：{e}"))?;
+        }
+        let frps_target_dir = paths.frps_version_dir(&clean);
+        fs::create_dir_all(&frps_target_dir).map_err(|e| format!("创建版本目录失败：{e}"))?;
+        if let Some(frps) = frps {
+            fs::copy(&frps, frps_target_dir.join("frps.exe"))
+                .map_err(|e| format!("安装 frps.exe 失败：{e}"))?;
+        }
         if let Some(license) = find_file(&extract_dir, "LICENSE") {
-            let _ = fs::copy(license, target_dir.join("LICENSE"));
+            let _ = fs::copy(&license, target_dir.join("LICENSE"));
+            let _ = fs::copy(license, frps_target_dir.join("LICENSE"));
         }
 
         report(
@@ -407,7 +419,8 @@ pub(crate) fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
     None
 }
 
-pub fn import_local(paths: &AppPaths, file_path: &Path) -> Result<String, String> {
+pub fn import_local(paths: &AppPaths, file_path: &Path, target: &str) -> Result<String, String> {
+    let target_exe = if target == "frps" { "frps.exe" } else { "frpc.exe" };
     if !file_path.exists() {
         return Err("文件不存在".into());
     }
@@ -421,12 +434,19 @@ pub fn import_local(paths: &AppPaths, file_path: &Path) -> Result<String, String
     let result = (|| {
         let exe = if ext == "zip" {
             extract_zip(file_path, &extract_dir)?;
-            find_file(&extract_dir, "frpc.exe")
-                .ok_or_else(|| "压缩包中未找到 frpc.exe".to_string())?
+            find_file(&extract_dir, target_exe)
+                .ok_or_else(|| format!("压缩包中未找到 {target_exe}"))?
         } else if ext == "exe" {
+            let name = file_path
+                .file_name()
+                .map(|v| v.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            if !name.contains(target) {
+                return Err(format!("请选择 {target_exe} 文件或包含该文件的 zip 压缩包"));
+            }
             file_path.to_path_buf()
         } else {
-            return Err("仅支持导入 frpc.exe 或包含 frpc.exe 的 zip 压缩包".into());
+            return Err(format!("仅支持导入 {target_exe} 或包含该文件的 zip 压缩包"));
         };
 
         let version = probe_version(&exe)
@@ -443,8 +463,22 @@ pub fn import_local(paths: &AppPaths, file_path: &Path) -> Result<String, String
 
         let target_dir = paths.version_dir(&version);
         fs::create_dir_all(&target_dir).map_err(|e| format!("创建版本目录失败：{e}"))?;
-        fs::copy(&exe, target_dir.join("frpc.exe"))
-            .map_err(|e| format!("复制 frpc.exe 失败：{e}"))?;
+        let frps_dir = paths.frps_version_dir(&version);
+        fs::create_dir_all(&frps_dir).map_err(|e| format!("创建版本目录失败：{e}"))?;
+        if ext == "zip" {
+            if let Some(frpc) = find_file(&extract_dir, "frpc.exe") {
+                let _ = fs::copy(frpc, target_dir.join("frpc.exe"));
+            }
+            if let Some(frps) = find_file(&extract_dir, "frps.exe") {
+                let _ = fs::copy(frps, frps_dir.join("frps.exe"));
+            }
+        } else if target == "frps" {
+            fs::copy(&exe, frps_dir.join("frps.exe"))
+                .map_err(|e| format!("复制 frps.exe 失败：{e}"))?;
+        } else {
+            fs::copy(&exe, target_dir.join("frpc.exe"))
+                .map_err(|e| format!("复制 frpc.exe 失败：{e}"))?;
+        }
         Ok::<String, String>(version)
     })();
     let _ = fs::remove_dir_all(&extract_dir);
