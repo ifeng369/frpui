@@ -230,23 +230,25 @@ function submit() {
       </div>
 
       <template v-if="form.type === 'http' || form.type === 'https'">
-        <div class="form-item span-2">
-          <label>自定义域名</label>
-          <t-input
-            v-model="domainsText"
-            placeholder="多个域名用逗号分隔，例如 www.test.com, api.test.com"
-            :status="errors.domains ? 'error' : undefined"
-            :tips="errors.domains"
-          />
-        </div>
-        <div class="form-item span-2">
-          <label>子域名（可选）</label>
-          <t-input
-            v-model="form.subdomain"
-            placeholder="需服务端配置 subdomain_host"
-            :status="errors.subdomain ? 'error' : undefined"
-            :tips="errors.subdomain"
-          />
+        <div class="form-row span-2 cols-2">
+          <div class="form-item">
+            <label>自定义域名</label>
+            <t-input
+              v-model="domainsText"
+              placeholder="多个域名用逗号分隔，例如 www.test.com, api.test.com"
+              :status="errors.domains ? 'error' : undefined"
+              :tips="errors.domains"
+            />
+          </div>
+          <div class="form-item">
+            <label>子域名（可选）</label>
+            <t-input
+              v-model="form.subdomain"
+              placeholder="需服务端配置 subdomain_host"
+              :status="errors.subdomain ? 'error' : undefined"
+              :tips="errors.subdomain"
+            />
+          </div>
         </div>
       </template>
 
@@ -259,11 +261,6 @@ function submit() {
           />
         </div>
       </template>
-
-      <div class="form-item span-2">
-        <label>备注（可选）</label>
-        <t-input v-model="form.remark" placeholder="仅用于本地备注" />
-      </div>
 
       <div class="enabled-row span-2">
         <t-switch v-model="form.enabled" size="small" />
