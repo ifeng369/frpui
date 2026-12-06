@@ -26,6 +26,22 @@ import {
 } from '@/stores/app';
 import type { ProxyConfig } from '@/types';
 
+const addrText = ref(state.server.addr);
+watch(
+  () => state.server.addr,
+  (value) => {
+    if (value !== addrText.value) addrText.value = value;
+  }
+);
+
+function commitAddr() {
+  const value = addrText.value.trim();
+  if (value === state.server.addr) return;
+  state.server.addr = value;
+  addrText.value = value;
+  void saveServer();
+}
+
 const portText = ref(String(state.server.port));
 watch(
   () => state.server.port,
@@ -41,8 +57,27 @@ function commitPort() {
     portText.value = String(state.server.port);
     return;
   }
-  state.server.port = Math.floor(value);
-  portText.value = String(state.server.port);
+  const port = Math.floor(value);
+  if (port === state.server.port) {
+    portText.value = String(port);
+    return;
+  }
+  state.server.port = port;
+  portText.value = String(port);
+  void saveServer();
+}
+
+const tokenText = ref(state.server.token);
+watch(
+  () => state.server.token,
+  (value) => {
+    if (value !== tokenText.value) tokenText.value = value;
+  }
+);
+
+function commitToken() {
+  if (tokenText.value === state.server.token) return;
+  state.server.token = tokenText.value;
   void saveServer();
 }
 
@@ -211,12 +246,12 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
         <div class="field addr">
           <span class="field-label">地址</span>
           <t-input
-            v-model="state.server.addr"
+            v-model="addrText"
             size="small"
             borderless
             placeholder="frps 服务器地址"
-            @blur="saveServer()"
-            @enter="saveServer()"
+            @blur="commitAddr"
+            @enter="commitAddr"
           />
         </div>
         <div class="field port">
@@ -234,13 +269,13 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
         <div class="field token">
           <span class="field-label">Token</span>
           <t-input
-            v-model="state.server.token"
+            v-model="tokenText"
             size="small"
             type="password"
             borderless
             placeholder="服务端认证token(选填)"
-            @blur="saveServer()"
-            @enter="saveServer()"
+            @blur="commitToken"
+            @enter="commitToken"
           />
         </div>
       </div>
