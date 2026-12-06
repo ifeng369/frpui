@@ -663,6 +663,40 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
   background: #00a870;
 }
 
+@media (max-width: 900px) {
+  .proxy-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-areas:
+      'type name name actions'
+      'local local remote remote';
+    column-gap: 10px;
+    row-gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .type-badge {
+    grid-area: type;
+  }
+
+  .proxy-name {
+    grid-area: name;
+  }
+
+  .proxy-actions {
+    grid-area: actions;
+    margin-left: 0;
+  }
+
+  .addr-block.local {
+    grid-area: local;
+  }
+
+  .addr-block.remote {
+    grid-area: remote;
+  }
+}
+
 .icon-btn {
   display: grid;
   place-items: center;

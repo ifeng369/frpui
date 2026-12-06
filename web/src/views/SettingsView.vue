@@ -604,6 +604,36 @@ onMounted(() => {
   flex: none;
 }
 
+@media (max-width: 900px) {
+  .core-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 14px 16px;
+  }
+
+  .core-left {
+    align-items: flex-start;
+  }
+
+  .core-info {
+    flex: 1 1 0;
+  }
+
+  .core-name,
+  .core-status {
+    flex-wrap: wrap;
+  }
+
+  .core-path {
+    max-width: 100%;
+  }
+
+  .core-actions {
+    justify-content: flex-start;
+  }
+}
+
 .versions-card {
   padding: 17px 20px 12px;
 }

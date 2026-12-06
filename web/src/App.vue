@@ -11,11 +11,6 @@ import { initApp, state } from '@/stores/app';
 import { isTauri, notify } from '@/api/bridge';
 
 const trayMode = new URLSearchParams(window.location.search).get('view') === 'tray';
-const edges = ['top', 'bottom', 'left', 'right', 'topleft', 'topright', 'bottomleft', 'bottomright'] as const;
-
-function startResize(edge: (typeof edges)[number]) {
-  notify('window.startResize', { edge });
-}
 
 function hideBoot() {
   const boot = document.getElementById('boot');
@@ -52,15 +47,6 @@ onMounted(() => {
         </div>
       </div>
     </div>
-
-    <div
-      v-for="edge in edges"
-      v-show="!state.maximized"
-      :key="edge"
-      class="resize-edge"
-      :class="edge"
-      @mousedown.prevent="startResize(edge)"
-    ></div>
 
     <LogDrawer />
   </div>
