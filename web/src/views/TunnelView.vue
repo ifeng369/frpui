@@ -96,6 +96,23 @@ function removeProxy(proxy: ProxyConfig) {
   });
 }
 
+function confirmStopFrpc() {
+  const dialog = DialogPlugin.confirm({
+    header: '停止 frpc',
+    body: '停止后所有内网穿透代理都会中断，确定要停止吗？',
+    theme: 'warning',
+    confirmBtn: '停止',
+    cancelBtn: '取消',
+    placement: 'center',
+    onConfirm: async () => {
+      dialog.destroy();
+      await stopFrpc();
+    },
+    onClose: () => dialog.destroy(),
+    onCancel: () => dialog.destroy()
+  });
+}
+
 function typeClass(type: string) {
   return `type-${type}`;
 }
@@ -182,7 +199,7 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
             variant="outline"
             size="small"
             :loading="state.busy.stop"
-            @click="stopFrpc"
+            @click="confirmStopFrpc"
           >
             <template #icon><StopCircleIcon /></template>
             停止
@@ -229,10 +246,10 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
       </div>
 
       <div v-if="!hasInstalled" class="install-hint">
-        <span>尚未安装 frpc 核心，安装后才能启动内网穿透。</span>
+        <span>尚未安装 frpc 核心，点击「启动」会自动下载并安装最新版本。</span>
         <t-button variant="text" theme="primary" size="small" @click="state.page = 'settings'">
           <template #icon><SettingIcon /></template>
-          前往系统设置下载
+          版本管理
         </t-button>
       </div>
     </div>

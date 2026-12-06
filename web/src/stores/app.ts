@@ -263,11 +263,50 @@ export async function updateSettings(patch: Partial<AppSettings>) {
   }
 }
 
+async function ensureFrpcInstalled() {
+  if (state.installed.length > 0) return;
+
+  if (!state.releasesLoaded || !state.latestRelease) {
+    await loadReleases(false);
+  }
+  const latest =
+    state.latestRelease ??
+    state.releases.find((release) => !release.prerelease) ??
+    state.releases[0];
+  if (!latest) {
+    throw new Error(state.releasesError || '未找到可用的 frpc 版本，请检查网络后重试');
+  }
+
+  MessagePlugin.info({
+    content: `未安装 frpc，正在自动下载 v${latest.version}…`,
+    duration: 4000
+  });
+  state.downloads[latest.version] = {
+    version: latest.version,
+    phase: 'downloading',
+    received: 0,
+    total: latest.size,
+    percent: 0
+  };
+
+  try {
+    const result = await api.download(latest);
+    state.installed = result.installed;
+    state.activeVersion = result.activeVersion;
+    MessagePlugin.success(`frpc v${result.version} 安装完成，正在启动…`);
+  } finally {
+    window.setTimeout(() => {
+      delete state.downloads[latest.version];
+    }, 1200);
+  }
+}
+
 export async function startFrpc() {
   if (state.busy.start) return;
   state.busy.start = true;
   try {
     await persist(false);
+    await ensureFrpcInstalled();
     state.frpc = await api.start();
     MessagePlugin.success('frpc 已启动');
   } catch (error) {
