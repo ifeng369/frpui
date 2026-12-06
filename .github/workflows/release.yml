@@ -51,8 +51,7 @@ jobs:
         run: npm ci
 
       - name: Build Tauri app
-        working-directory: web
-        run: npx tauri build
+        run: '& .\web\node_modules\.bin\tauri.cmd build'
 
       - name: Package release files
         shell: pwsh
