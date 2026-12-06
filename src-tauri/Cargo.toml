@@ -7,7 +7,7 @@ edition = "2021"
 
 [lib]
 name = "frpui_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -36,7 +36,7 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", 
 
 [profile.release]
 strip = true
-lto = true
-codegen-units = 1
+lto = "thin"
+codegen-units = 4
 opt-level = "s"
 panic = "abort"
