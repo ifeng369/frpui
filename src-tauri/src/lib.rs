@@ -832,6 +832,9 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![rpc])
         .setup(|app| {
