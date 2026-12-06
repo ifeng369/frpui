@@ -1,20 +1,6 @@
 <script setup lang="ts">
 import { ChevronRightIcon, CloseIcon, MinusIcon, NotificationIcon } from 'tdesign-icons-vue-next';
-import { getCurrentWindow } from '@tauri-apps/api/window';
-import { api, isTauri, notify } from '@/api/bridge';
-
-async function onDragStart(event: MouseEvent) {
-  if (event.button !== 0) return;
-  if (isTauri) {
-    try {
-      await getCurrentWindow().startDragging();
-      return;
-    } catch {
-      // fall through to the bridge command
-    }
-  }
-  notify('window.startDrag');
-}
+import { api } from '@/api/bridge';
 
 function minimize() {
   void api.windowMinimize();
@@ -26,7 +12,7 @@ function close() {
 </script>
 
 <template>
-  <header class="titlebar" data-tauri-drag-region @mousedown.left="onDragStart" @dblclick.prevent>
+  <header class="titlebar" data-tauri-drag-region="deep" @dblclick.prevent>
     <div class="titlebar-left" data-tauri-drag-region>
       <NotificationIcon class="bell" />
       <span class="welcome">欢迎使用FrpUI客户端</span>
