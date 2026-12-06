@@ -578,7 +578,7 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 }
 
 .proxy-name {
-  width: 68px;
+  width: 118px;
   flex: none;
   font-size: 13px;
   color: #4e5969;
