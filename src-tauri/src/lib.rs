@@ -338,9 +338,9 @@ async fn rpc(
         }
         "app.update.install" => {
             let path = str_param(&params, "path").ok_or_else(|| "缺少更新包路径".to_string())?;
+            self_update::install(&app, &state.paths, std::path::Path::new(&path))?;
             let _ = FrpcManager::stop(&state.frpc, &app);
             state.allow_close.store(true, AtomicOrdering::SeqCst);
-            self_update::install(&app, &state.paths, std::path::Path::new(&path))?;
             let handle = app.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(700));
