@@ -400,9 +400,4 @@ function installUpdate() {
   font-size: 11.5px;
 }
 
-@media (max-width: 980px) {
-  .feature-grid {
-    grid-template-columns: 1fr;
-  }
-}
 </style>
