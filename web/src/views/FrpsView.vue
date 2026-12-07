@@ -284,7 +284,7 @@ function commitOptionalPort(kind: 'http' | 'https') {
         <div class="row-actions">
           <t-tag size="small" variant="light" :theme="channel.online ? 'success' : 'default'">{{ channel.online ? '在线' : '离线' }}</t-tag>
           <t-button variant="text" theme="primary" size="small" @click="openDetail(channel)">详情</t-button>
-          <t-button v-if="!channel.online" variant="text" theme="danger" size="small" title="删除通道" @click="confirmDelete(channel)">
+          <t-button variant="text" theme="danger" size="small" title="删除通道" @click="confirmDelete(channel)">
             <DeleteIcon />
           </t-button>
           <t-switch :value="!channel.disabled" @change="(value: any) => toggleChannel(channel, !!value)" />
