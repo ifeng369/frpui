@@ -510,18 +510,19 @@ onMounted(() => {
           <t-select
             v-model="proxyMode"
             class="proxy-select"
-            size="medium"
+            size="small"
             :options="proxyModeOptions"
             @change="commitProxyMode"
           />
           <t-input
             v-model="proxyText"
+            size="small"
             :placeholder="proxyMode === 'proxy' ? 'http://127.0.0.1:7890' : 'https://gh.ifeng369.top/'"
             clearable
             @blur="commitProxy"
             @enter="commitProxy"
           />
-          <t-button variant="outline" size="medium" @click="commitProxy">保存</t-button>
+          <t-button variant="outline" size="small" @click="commitProxy">保存</t-button>
         </div>
       </div>
 
