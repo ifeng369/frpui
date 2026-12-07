@@ -45,6 +45,10 @@ function total(channel: FrpsChannel) {
     : '-';
 }
 
+function traffic(value: number) {
+  return value > 0 ? formatBytes(value) : '-';
+}
+
 function remote(channel: FrpsChannel) {
   if (channel.remoteAddr) return channel.remoteAddr;
   if (channel.remotePort) return `:${channel.remotePort}`;
@@ -191,13 +195,8 @@ function commitOptionalPort(kind: 'http' | 'https') {
             </span>
           </div>
         </div>
-        <div class="line-three">
-          <t-tag size="small" variant="light" :theme="channel.online ? 'success' : 'default'">{{ channel.online ? '在线' : '离线' }}</t-tag>
-          <span class="stat">上传 {{ rate(channel.speedIn) }}</span>
-          <span class="stat">下载 {{ rate(channel.speedOut) }}</span>
-          <span class="stat">总计 {{ total(channel) }}</span>
-        </div>
         <div class="row-actions">
+          <t-tag size="small" variant="light" :theme="channel.online ? 'success' : 'default'">{{ channel.online ? '在线' : '离线' }}</t-tag>
           <t-button variant="text" theme="primary" size="small" @click="openDetail(channel)">详情</t-button>
           <t-switch :value="!channel.disabled" @change="(value: any) => toggleChannel(channel, !!value)" />
         </div>
@@ -295,7 +294,7 @@ function commitOptionalPort(kind: 'http' | 'https') {
 .channel-row {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1fr) auto;
-  grid-template-areas: 'type one one actions' 'type local remote actions' 'type three three actions';
+  grid-template-areas: 'type one one actions' 'type local remote actions';
   column-gap: 10px; row-gap: 3px;
   align-items: center;
   padding: 10px 12px;
@@ -314,7 +313,8 @@ function commitOptionalPort(kind: 'http' | 'https') {
 .line-one { grid-area: one; display: flex; align-items: center; gap: 4px; min-width: 0; }
 .name-label { flex: none; font-size: 11.5px; color: #9aa3b2; }
 .name { font-size: 13px; color: #1f2329; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stat { font-size: 12px; color: #8a94a6; white-space: nowrap; }
+.stat { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: #8a94a6; white-space: nowrap; }
+.stat-arrow { color: #8a94a6; font-weight: 600; }
 .line-two { display: contents; }
 .line-two .addr:nth-child(1) { grid-area: local; }
 .line-two .addr:nth-child(2) { grid-area: remote; }
@@ -328,6 +328,7 @@ function commitOptionalPort(kind: 'http' | 'https') {
 .copy-btn:hover { color: #1d39c4; }
 .copy-btn :deep(svg) { width: 14px; height: 14px; }
 .row-actions { grid-area: actions; display: flex; align-items: center; gap: 8px; }
+.row-actions :deep(.t-tag) { height: 20px; padding: 0 7px; font-size: 11px; }
 .detail { display: flex; flex-direction: column; gap: 9px; }
 .detail-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .detail-row { display: flex; justify-content: space-between; gap: 16px; font-size: 13px; color: #8a94a6; }

@@ -224,7 +224,7 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
         <div v-for="proxy in state.proxies" :key="proxy.id" class="proxy-row" :class="{ disabled: !proxy.enabled }">
           <div class="type-badge" :class="typeClass(proxy.type)">{{ typeLabel(proxy.type) }}</div>
           <div class="proxy-name" :title="proxy.name">
-            <span class="name-label">名称</span>
+            <span class="name-label">代理名称</span>
             <span class="proxy-name-text">{{ proxy.name }}</span>
           </div>
           <div class="proxy-server-block" :title="`${proxy.serverAddr}:${proxy.serverPort}`">
@@ -233,7 +233,7 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
           </div>
 
           <div class="addr-block local">
-            <div class="addr-label">本地</div>
+            <div class="addr-label">本地地址</div>
             <div class="addr-value">
               <span class="addr-text">{{ localAddress(proxy) }}</span>
               <button class="copy-btn" type="button" title="复制本地地址" @click="copyText(localAddress(proxy))">
@@ -258,7 +258,7 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
             </div>
           </div>
 
-          <div class="proxy-stats">
+          <div class="proxy-actions">
             <t-tag
               size="small"
               variant="light"
@@ -266,12 +266,6 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
             >
               {{ proxyOnline(proxy) ? '在线' : '离线' }}
             </t-tag>
-            <span class="stat">上传 <b>-</b></span>
-            <span class="stat">下载 <b>-</b></span>
-            <span class="stat">总计 <b>-</b></span>
-          </div>
-
-          <div class="proxy-actions">
             <t-switch
               size="small"
               :value="proxy.enabled"
@@ -714,14 +708,19 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
   font-size: 11px;
 }
 
+.proxy-actions :deep(.t-tag) {
+  height: 20px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+
 @media (max-width: 900px) {
   .proxy-row {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
     grid-template-areas:
       'type name server actions'
-      'type local remote actions'
-      'type stats stats actions';
+      'type local remote actions';
     column-gap: 10px;
     row-gap: 3px;
     padding: 10px 12px;
@@ -760,10 +759,6 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 
   .addr-block.remote {
     grid-area: remote;
-  }
-
-  .proxy-stats {
-    grid-area: stats;
   }
 
   .addr-label {

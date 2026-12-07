@@ -944,7 +944,7 @@ fn spawn_dashboard(
         let types = ["tcp", "udp", "http", "https", "stcp", "xtcp", "sudp"];
         let mut last = Instant::now();
         loop {
-            thread::sleep(Duration::from_millis(2500));
+            thread::sleep(Duration::from_millis(1000));
             {
                 let guard = match manager.lock() {
                     Ok(g) => g,
