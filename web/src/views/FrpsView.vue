@@ -258,6 +258,15 @@ function commitOptionalPort(kind: 'http' | 'https') {
             </span>
           </div>
           <div class="addr">
+            <span class="addr-label">本地地址</span>
+            <span class="addr-value">
+              <span class="addr-text">{{ channel.localAddr || '-' }}</span>
+              <button v-if="channel.localAddr && channel.localAddr !== '-'" class="copy-btn" type="button" title="复制本地地址" @click="copyText(channel.localAddr)">
+                <CopyIcon />
+              </button>
+            </span>
+          </div>
+          <div class="addr">
             <span class="addr-label">远程地址</span>
             <span class="addr-value">
               <a
@@ -377,8 +386,8 @@ function commitOptionalPort(kind: 'http' | 'https') {
 .empty { display: flex; align-items: center; justify-content: center; gap: 8px; color: #8a94a6; font-size: 13px; padding: 26px 0; }
 .channel-row {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1fr) auto;
-  grid-template-areas: 'type one remote actions' 'type local remote actions';
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  grid-template-areas: 'type one actions' 'type two actions';
   column-gap: 10px; row-gap: 3px;
   align-items: center;
   padding: 10px 12px;
@@ -405,9 +414,7 @@ function commitOptionalPort(kind: 'http' | 'https') {
 .name { font-size: 13px; color: #1f2329; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stat { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: #8a94a6; white-space: nowrap; }
 .stat-arrow { color: #8a94a6; font-weight: 600; }
-.line-two { display: contents; }
-.line-two .addr:nth-child(1) { grid-area: local; }
-.line-two .addr:nth-child(2) { grid-area: remote; align-self: center; }
+.line-two { grid-area: two; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .line-three { grid-area: three; display: flex; align-items: center; gap: 18px; min-width: 0; }
 .line-three :deep(.t-tag) { height: 20px; padding: 0 7px; font-size: 11px; }
 .addr { display: flex; align-items: center; gap: 4px; min-width: 0; }

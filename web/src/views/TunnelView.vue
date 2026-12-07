@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { DialogPlugin } from 'tdesign-vue-next';
+import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next';
 import {
   AddIcon,
   CopyIcon,
@@ -28,6 +28,7 @@ import type { ProxyConfig } from '@/types';
 
 const dialogVisible = ref(false);
 const editingProxy = ref<ProxyConfig | null>(null);
+const nameChecking = ref(false);
 
 function openNew() {
   editingProxy.value = null;
@@ -43,6 +44,28 @@ function openEdit(proxy: ProxyConfig) {
 }
 
 async function handleSaveProxy(payload: ProxyConfig): Promise<boolean> {
+  const current = state.proxies.find((p) => p.id === payload.id);
+  const nameChanged = !current || current.name.toLowerCase() !== payload.name.trim().toLowerCase();
+  if (nameChanged) {
+    nameChecking.value = true;
+    try {
+      const check = await api.checkProxyName({
+        name: payload.name.trim(),
+        serverAddr: payload.serverAddr,
+        serverPort: payload.serverPort,
+        token: payload.token
+      });
+      if (check.exists) {
+        MessagePlugin.warning({ content: `服务端已存在代理名称「${payload.name.trim()}」，请更换名称`, duration: 5000 });
+        return false;
+      }
+    } catch (error) {
+      MessagePlugin.warning({ content: `无法检查服务端代理名称：${String(error)}`, duration: 5000 });
+    } finally {
+      nameChecking.value = false;
+    }
+  }
+
   const exists = state.proxies.some((p) => p.id === payload.id);
   const next = exists
     ? state.proxies.map((p) => (p.id === payload.id ? payload : p))
@@ -324,7 +347,7 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
     <ProxyDialog
       v-model:visible="dialogVisible"
       :proxy="editingProxy"
-      :saving="state.busy.save"
+      :saving="state.busy.save || nameChecking"
       :used-names="state.proxies.filter((p) => p.id !== editingProxy?.id).map((p) => p.name)"
       @save="handleSaveProxy"
     />

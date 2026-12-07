@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { h } from 'vue';
-import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next';
+import { ref } from 'vue';
+import { MessagePlugin } from 'tdesign-vue-next';
 import {
   CloudDownloadIcon,
   InfoCircleIcon,
@@ -79,61 +79,16 @@ function installUpdate() {
   void installAppUpdate();
 }
 
+const updateLogVisible = ref(false);
+const updateLogPath = ref('');
+const updateLogContent = ref('');
+
 async function showUpdateLog() {
   try {
     const result = await api.appUpdateLog();
-    let logDialog: { destroy(): void } | null = null;
-    logDialog = DialogPlugin.alert({
-      header: '更新日志',
-      width: '780px',
-      placement: 'center',
-      onConfirm: () => logDialog?.destroy(),
-      onClose: () => logDialog?.destroy(),
-      body: () =>
-        h(
-          'div',
-          {
-            class: 'update-log-wrap',
-            style: { width: '100%', maxWidth: '860px', overflow: 'hidden' }
-          },
-          [
-            h(
-              'div',
-              {
-                class: 'update-log-path',
-                style: { marginBottom: '8px', color: '#5b6473', fontSize: '12px', wordBreak: 'break-all' }
-              },
-              result.path
-            ),
-            h(
-              'pre',
-              {
-                class: 'update-log',
-                style: {
-                  maxHeight: '55vh',
-                  maxWidth: '100%',
-                  boxSizing: 'border-box',
-                  overflow: 'auto',
-                  margin: '0',
-                  padding: '12px',
-                  borderRadius: '8px',
-                  background: '#0f172a',
-                  color: '#dbe4ff',
-                  fontSize: '12px',
-                  lineHeight: '1.65',
-                  whiteSpace: 'pre-wrap',
-                  overflowWrap: 'anywhere',
-                  wordBreak: 'break-word',
-                  tabSize: '4'
-                }
-              },
-              result.content || '暂无更新日志'
-            )
-          ]
-        ),
-      confirmBtn: '关闭',
-      theme: 'info'
-    });
+    updateLogPath.value = result.path;
+    updateLogContent.value = result.content || '暂无更新日志';
+    updateLogVisible.value = true;
   } catch (error) {
     MessagePlugin.error({ content: `读取更新日志失败：${String(error)}`, duration: 6000 });
   }
@@ -236,6 +191,41 @@ async function showUpdateLog() {
     <div class="about-foot">
       frpc 版权归 fatedier/frp 项目所有
     </div>
+
+    <t-dialog
+      v-model:visible="updateLogVisible"
+      header="更新日志"
+      width="780px"
+      placement="center"
+      :footer="false"
+    >
+      <div class="update-log-wrap" :style="{ width: '100%', maxWidth: '860px', overflow: 'hidden' }">
+        <div class="update-log-path" :style="{ marginBottom: '8px', color: '#5b6473', fontSize: '12px', wordBreak: 'break-all' }">{{ updateLogPath }}</div>
+        <pre
+          class="update-log"
+          :style="{
+            maxHeight: '55vh',
+            maxWidth: '100%',
+            boxSizing: 'border-box',
+            overflow: 'auto',
+            margin: '0',
+            padding: '12px',
+            borderRadius: '8px',
+            background: '#0f172a',
+            color: '#dbe4ff',
+            fontSize: '12px',
+            lineHeight: '1.65',
+            whiteSpace: 'pre-wrap',
+            overflowWrap: 'anywhere',
+            wordBreak: 'break-word',
+            tabSize: '4'
+          }"
+        >{{ updateLogContent }}</pre>
+        <div :style="{ display: 'flex', justifyContent: 'flex-end', marginTop: '12px' }">
+          <t-button variant="outline" size="small" @click="updateLogVisible = false">关闭</t-button>
+        </div>
+      </div>
+    </t-dialog>
   </section>
 </template>
 

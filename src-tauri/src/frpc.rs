@@ -20,8 +20,9 @@ use windows::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_BUFFERED_LINES: usize = 3000;
 pub(crate) const LOG_MAX_BYTES: u64 = 1024 * 1024;
@@ -996,4 +997,113 @@ pub fn now_millis() -> u128 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0)
+}
+
+pub fn check_proxy_name(
+    paths: &AppPaths,
+    cfg: &AppConfig,
+    version: &str,
+    exe: &std::path::Path,
+    name: &str,
+    server_addr: &str,
+    server_port: u16,
+    token: &str,
+) -> Result<bool, String> {
+    let mut test = cfg.clone();
+    test.server.addr = server_addr.trim().to_string();
+    test.server.port = server_port;
+    test.server.token = token.trim().to_string();
+    let mut proxy = ProxyConfig::default();
+    proxy.name = name.trim().to_string();
+    proxy.proxy_type = "stcp".into();
+    proxy.local_ip = "127.0.0.1".into();
+    proxy.local_port = 1;
+    proxy.secret_key = Some("frpui-name-check".into());
+    proxy.enabled = true;
+    test.proxies = vec![proxy];
+
+    let use_toml = compare_versions(version, "0.52.0") != Ordering::Less || !is_parsable(version);
+    let config_path = paths.temp_dir().join(format!(
+        "frpui-namecheck-{}.{}",
+        now_millis(),
+        if use_toml { "toml" } else { "ini" }
+    ));
+    let content = if use_toml {
+        build_toml(&test, None)
+    } else {
+        build_ini(&test, None)
+    };
+    fs::write(&config_path, content).map_err(|e| format!("写入检查配置失败：{e}"))?;
+
+    let mut command = Command::new(exe);
+    command
+        .arg("-c")
+        .arg(&config_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    no_window(&mut command);
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("启动 frpc 检查失败：{e}"))?;
+
+    let (tx, rx) = mpsc::channel::<String>();
+    if let Some(stdout) = child.stdout.take() {
+        let tx = tx.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                let _ = tx.send(line);
+            }
+        });
+    }
+    if let Some(stderr) = child.stderr.take() {
+        let tx = tx.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                let _ = tx.send(line);
+            }
+        });
+    }
+    drop(tx);
+
+    let deadline = Instant::now() + Duration::from_secs(6);
+    let mut outcome: Option<bool> = None;
+    let mut detail = String::new();
+    while Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(line) => {
+                let lower = line.to_ascii_lowercase();
+                if lower.contains("already exists") {
+                    outcome = Some(true);
+                    break;
+                }
+                if lower.contains("start proxy success") {
+                    outcome = Some(false);
+                    break;
+                }
+                if lower.contains("login to server failed")
+                    || lower.contains("connect to server error")
+                    || lower.contains("start error")
+                {
+                    detail = line;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            detail = format!("frpc 检查进程退出（退出码 {:?}）", status.code());
+            break;
+        }
+    }
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = fs::remove_file(&config_path);
+
+    match outcome {
+        Some(exists) => Ok(exists),
+        None if detail.is_empty() => Err("无法连接服务端检查代理名称".into()),
+        None => Err(detail),
+    }
 }
