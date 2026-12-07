@@ -247,41 +247,39 @@ function commitOptionalPort(kind: 'http' | 'https') {
           <span class="name-label">代理名称</span>
           <span class="name">{{ channel.name }}</span>
         </div>
-        <div class="line-two">
-          <div class="addr">
-            <span class="addr-label">代理地址</span>
-            <span class="addr-value">
-              <span class="addr-text">{{ channel.clientAddr || '-' }}</span>
-              <button v-if="channel.clientAddr" class="copy-btn" type="button" title="复制代理地址" @click="copyText(channel.clientAddr)">
-                <CopyIcon />
-              </button>
-            </span>
-          </div>
-          <div class="addr">
-            <span class="addr-label">本地地址</span>
-            <span class="addr-value">
-              <span class="addr-text">{{ channel.localAddr || '-' }}</span>
-              <button v-if="channel.localAddr && channel.localAddr !== '-'" class="copy-btn" type="button" title="复制本地地址" @click="copyText(channel.localAddr)">
-                <CopyIcon />
-              </button>
-            </span>
-          </div>
-          <div class="addr">
-            <span class="addr-label">远程地址</span>
-            <span class="addr-value">
-              <a
-                v-if="remoteUrl(channel)"
-                class="addr-text addr-link"
-                :href="remoteUrl(channel)"
-                :title="remoteUrl(channel)"
-                @click.prevent="openRemote(channel)"
-              >{{ remote(channel) }}</a>
-              <span v-else class="addr-text">{{ remote(channel) }}</span>
-              <button v-if="remote(channel) !== '-'" class="copy-btn" type="button" title="复制远程地址" @click="copyText(remote(channel))">
-                <CopyIcon />
-              </button>
-            </span>
-          </div>
+        <div class="addr addr-client">
+          <span class="addr-label">代理地址</span>
+          <span class="addr-value">
+            <span class="addr-text">{{ channel.clientAddr || '-' }}</span>
+            <button v-if="channel.clientAddr" class="copy-btn" type="button" title="复制代理地址" @click="copyText(channel.clientAddr)">
+              <CopyIcon />
+            </button>
+          </span>
+        </div>
+        <div class="addr addr-local">
+          <span class="addr-label">本地地址</span>
+          <span class="addr-value">
+            <span class="addr-text">{{ channel.localAddr || '-' }}</span>
+            <button v-if="channel.localAddr && channel.localAddr !== '-'" class="copy-btn" type="button" title="复制本地地址" @click="copyText(channel.localAddr)">
+              <CopyIcon />
+            </button>
+          </span>
+        </div>
+        <div class="addr addr-remote">
+          <span class="addr-label">远程地址</span>
+          <span class="addr-value">
+            <a
+              v-if="remoteUrl(channel)"
+              class="addr-text addr-link"
+              :href="remoteUrl(channel)"
+              :title="remoteUrl(channel)"
+              @click.prevent="openRemote(channel)"
+            >{{ remote(channel) }}</a>
+            <span v-else class="addr-text">{{ remote(channel) }}</span>
+            <button v-if="remote(channel) !== '-'" class="copy-btn" type="button" title="复制远程地址" @click="copyText(remote(channel))">
+              <CopyIcon />
+            </button>
+          </span>
         </div>
         <div class="row-actions">
           <t-tag size="small" variant="light" :theme="channel.online ? 'success' : 'default'">{{ channel.online ? '在线' : '离线' }}</t-tag>
@@ -387,7 +385,7 @@ function commitOptionalPort(kind: 'http' | 'https') {
 .channel-row {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) auto;
-  grid-template-areas: 'type one actions' 'type two actions';
+  grid-template-areas: 'type one actions' 'type client actions' 'type local actions' 'type remote actions';
   column-gap: 10px; row-gap: 3px;
   align-items: center;
   padding: 10px 12px;
@@ -414,7 +412,9 @@ function commitOptionalPort(kind: 'http' | 'https') {
 .name { font-size: 13px; color: #1f2329; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stat { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: #8a94a6; white-space: nowrap; }
 .stat-arrow { color: #8a94a6; font-weight: 600; }
-.line-two { grid-area: two; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.addr-client { grid-area: client; }
+.addr-local { grid-area: local; }
+.addr-remote { grid-area: remote; }
 .line-three { grid-area: three; display: flex; align-items: center; gap: 18px; min-width: 0; }
 .line-three :deep(.t-tag) { height: 20px; padding: 0 7px; font-size: 11px; }
 .addr { display: flex; align-items: center; gap: 4px; min-width: 0; }
