@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
 use tokio::io::AsyncWriteExt;
 
@@ -36,14 +36,26 @@ fn candidates(url: &str, mirror: &str) -> Vec<String> {
     list
 }
 
+fn cache_bust(url: &str) -> String {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_millis())
+        .unwrap_or(0);
+    let separator = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{separator}_={stamp}")
+}
+
 async fn fetch_latest_json(client: &Client, mirror: &str) -> Result<String, String> {
     let list = candidates(LATEST_URL, mirror);
     let mut errors = Vec::new();
     for url in list {
         let result = async {
+            let request_url = cache_bust(&url);
             let response = client
-                .get(&url)
+                .get(&request_url)
                 .header("User-Agent", "FrpUI/1.0.0")
+                .header("Cache-Control", "no-cache")
+                .header("Pragma", "no-cache")
                 .timeout(Duration::from_secs(20))
                 .send()
                 .await

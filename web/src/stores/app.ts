@@ -255,7 +255,7 @@ export async function persist(restartIfRunning = false) {
     });
 
     if (result.state) state.frpc = result.state;
-    if (result.restartError) {
+    if (result.restartError && !result.restartError.includes('请至少启用一个代理')) {
       MessagePlugin.warning({
         content: `配置已保存，但 frpc 重启失败：${result.restartError}`,
         duration: 6000

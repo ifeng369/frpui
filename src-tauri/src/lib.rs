@@ -356,9 +356,14 @@ async fn rpc(
             let mut restart_error = None;
             if running {
                 if payload.restart_if_running {
-                    match FrpcManager::restart(&state.frpc, &cfg, &app) {
-                        Ok(_) => restarted = true,
-                        Err(e) => restart_error = Some(e),
+                    if cfg.proxies.iter().any(|proxy| proxy.enabled) {
+                        match FrpcManager::restart(&state.frpc, &cfg, &app) {
+                            Ok(_) => restarted = true,
+                            Err(e) => restart_error = Some(e),
+                        }
+                    } else {
+                        // 没有启用任何代理时直接停止 frpc，不把“无代理可启动”当成重启失败。
+                        let _ = FrpcManager::stop(&state.frpc, &app);
                     }
                 } else if let Ok(mut guard) = state.frpc.lock() {
                     let frpc_changed = cfg.server != previous.server || cfg.proxies != previous.proxies;
