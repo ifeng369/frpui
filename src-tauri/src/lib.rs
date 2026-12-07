@@ -27,6 +27,33 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, State, WebviewWindow, WindowEvent};
 use tokio_util::sync::CancellationToken;
 
+fn append_update_log(paths: &AppPaths, text: &str) {
+    let dir = paths.logs_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("update.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        use std::io::Write;
+        let _ = writeln!(
+            file,
+            "[{}] {}",
+            chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+            text
+        );
+    }
+}
+
+fn update_log_value(paths: &AppPaths) -> Value {
+    let path = paths.logs_dir().join("update.log");
+    let mut content = std::fs::read_to_string(&path).unwrap_or_default();
+    if content.trim().is_empty() {
+        content = "暂无更新日志".to_string();
+    }
+    json!({
+        "path": path.to_string_lossy(),
+        "content": content,
+    })
+}
+
 pub struct AppState {
     paths: AppPaths,
     config: Mutex<AppConfig>,
@@ -451,7 +478,11 @@ async fn rpc(
                 size: payload.size,
                 sha256: payload.sha256,
             };
-            let path = self_update::download(
+            append_update_log(
+                &state.paths,
+                &format!("开始下载 FrpUI {}（{} 字节）", payload.version, asset.size),
+            );
+            let path = match self_update::download(
                 &app,
                 &state.paths,
                 &state.client,
@@ -460,15 +491,35 @@ async fn rpc(
                 &cfg.settings.download_mode,
                 &cfg.settings.download_proxy,
             )
-            .await?;
+            .await
+            {
+                Ok(path) => path,
+                Err(error) => {
+                    append_update_log(&state.paths, &format!("下载失败：{error}"));
+                    return Err(error);
+                }
+            };
+            append_update_log(
+                &state.paths,
+                &format!("下载完成：{}", path.to_string_lossy()),
+            );
             Ok(json!({
                 "version": payload.version,
                 "path": path.to_string_lossy()
             }))
         }
+        "app.update.log" => Ok(update_log_value(&state.paths)),
         "app.update.install" => {
             let path = str_param(&params, "path").ok_or_else(|| "缺少更新包路径".to_string())?;
-            self_update::install(&app, &state.paths, std::path::Path::new(&path))?;
+            append_update_log(
+                &state.paths,
+                &format!("开始安装更新包：{path}"),
+            );
+            if let Err(error) = self_update::install(&app, &state.paths, std::path::Path::new(&path)) {
+                append_update_log(&state.paths, &format!("安装失败：{error}"));
+                return Err(error);
+            }
+            append_update_log(&state.paths, "安装脚本已启动，准备退出应用");
             let _ = FrpcManager::stop(&state.frpc, &app);
             let _ = FrpsManager::stop(&state.frps, &app);
             state.allow_close.store(true, AtomicOrdering::SeqCst);

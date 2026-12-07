@@ -303,7 +303,15 @@ onMounted(() => {
       <div class="core-left">
         <div class="core-logo"><CloudDownloadIcon /></div>
         <div class="core-info">
-          <div class="core-name">frpc 核心</div>
+          <div class="core-name">
+            <span>frpc 核心</span>
+            <div class="core-status">
+              <span class="status-dot" :class="{ on: state.frpc.running }"></span>
+              <span>{{ state.frpc.running ? '运行中' : '未运行' }}</span>
+              <span v-if="state.frpc.running && state.frpc.pid" class="core-meta">PID {{ state.frpc.pid }}</span>
+              <span v-if="state.frpc.version" class="core-meta">v{{ state.frpc.version }}</span>
+            </div>
+          </div>
           <div class="core-version-row">
             <span class="core-version">{{ currentVersion ? `v${currentVersion}` : '未安装' }}</span>
             <t-select
@@ -358,12 +366,6 @@ onMounted(() => {
               </t-button>
             </template>
           </div>
-          <div class="core-status">
-            <span class="status-dot" :class="{ on: state.frpc.running }"></span>
-            <span>{{ state.frpc.running ? '运行中' : '未运行' }}</span>
-            <span v-if="state.frpc.running && state.frpc.pid" class="core-meta">PID {{ state.frpc.pid }}</span>
-            <span v-if="state.frpc.version" class="core-meta">v{{ state.frpc.version }}</span>
-          </div>
           <div class="core-path" :title="exePath">
             <span class="core-path-text">{{ exePath || '尚未选择 frpc 可执行文件' }}</span>
             <button v-if="exePath" class="copy-btn" type="button" title="复制路径" @click="copyText(exePath, '路径已复制')">
@@ -379,7 +381,17 @@ onMounted(() => {
       <div class="core-left">
         <div class="core-logo"><CloudDownloadIcon /></div>
         <div class="core-info">
-          <div class="core-name">frps 核心</div>
+          <div class="core-name">
+            <span>frps 核心</span>
+            <div class="core-status">
+              <span class="status-dot" :class="{ on: state.frpsState.running }"></span>
+              {{ state.frpsState.running ? '运行中' : '未运行' }}
+              <span v-if="state.frpsState.pid" class="core-meta">PID {{ state.frpsState.pid }}</span>
+              <span v-if="state.frpsState.version || state.activeFrpsVersion" class="core-meta">
+                v{{ state.frpsState.version || state.activeFrpsVersion }}
+              </span>
+            </div>
+          </div>
           <div class="core-version-row">
             <span class="core-version">{{ state.activeFrpsVersion ? `v${state.activeFrpsVersion}` : '未安装' }}</span>
             <t-select
@@ -433,14 +445,6 @@ onMounted(() => {
                 重启
               </t-button>
             </template>
-          </div>
-          <div class="core-status">
-            <span class="status-dot" :class="{ on: state.frpsState.running }"></span>
-            {{ state.frpsState.running ? '运行中' : '未运行' }}
-            <span v-if="state.frpsState.pid" class="core-meta">PID {{ state.frpsState.pid }}</span>
-            <span v-if="state.frpsState.version || state.activeFrpsVersion" class="core-meta">
-              v{{ state.frpsState.version || state.activeFrpsVersion }}
-            </span>
           </div>
           <div class="core-path" :title="frpsExePath">
             <span class="core-path-text">{{ frpsExePath || '尚未选择 frps 可执行文件' }}</span>
@@ -502,10 +506,7 @@ onMounted(() => {
       </div>
 
       <div class="setting-row column">
-        <div class="setting-text">
-          <div class="setting-title">下载加速</div>
-          <div class="setting-desc">frpc 版本、FrpUI 客户端和 NAS FPK 下载使用该加速方式；前缀模式留空时使用 GitHub 直连</div>
-        </div>
+        <div class="setting-title">下载加速</div>
         <div class="proxy-input">
           <t-select
             v-model="proxyMode"
@@ -524,6 +525,7 @@ onMounted(() => {
           />
           <t-button variant="outline" size="small" @click="commitProxy">保存</t-button>
         </div>
+        <div class="setting-desc download-desc">frpc 版本、FrpUI 客户端和 NAS FPK 下载使用该加速方式；前缀模式留空时使用 GitHub 直连</div>
       </div>
 
       <div class="path-list">
@@ -678,6 +680,11 @@ onMounted(() => {
   font-size: 15px;
   font-weight: 600;
   color: var(--text-1);
+}
+
+.core-name .core-status {
+  margin-top: 0;
+  font-weight: 400;
 }
 
 .core-version {
@@ -1048,7 +1055,11 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: 560px;
+  max-width: 410px;
+}
+
+.download-desc {
+  margin-top: 0;
 }
 
 .proxy-select {
