@@ -421,6 +421,18 @@ export async function toggleChannel(channel: FrpsChannel, enabled: boolean) {
   }
 }
 
+export async function deleteChannel(name: string) {
+  try {
+    await api.deleteChannel(name);
+    state.channels = state.channels.filter((channel) => channel.name !== name);
+    MessagePlugin.success('通道已删除');
+    return true;
+  } catch (error) {
+    MessagePlugin.error(errorMessage(error));
+    return false;
+  }
+}
+
 async function ensureFrpcInstalled() {
   if (state.installed.length > 0) return;
 

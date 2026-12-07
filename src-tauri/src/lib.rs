@@ -606,6 +606,30 @@ async fn rpc(
                 .ok_or_else(|| "通道不存在".to_string())?;
             Ok(serde_json::to_value(channel).unwrap_or(Value::Null))
         }
+        "frps.channel.delete" => {
+            let name = str_param(&params, "name").ok_or_else(|| "缺少通道名称".to_string())?;
+            let mut store = state.channels.lock().map_err(|_| "通道状态锁失败")?;
+            let index = store
+                .channels
+                .iter()
+                .position(|c| c.name == name)
+                .ok_or_else(|| "通道不存在".to_string())?;
+            if store.channels[index].online {
+                return Err("通道在线，无法删除；请先在客户端停止该代理".into());
+            }
+            store.channels.remove(index);
+            frps::save_channels(&state.paths, &store);
+            drop(store);
+            emit_event(
+                &app,
+                "frps.channels",
+                serde_json::to_value(
+                    state.channels.lock().map(|g| g.channels.clone()).unwrap_or_default(),
+                )
+                .unwrap_or(Value::Null),
+            );
+            Ok(json!({ "ok": true }))
+        }
         "frps.channel.forceClose" => {
             let cfg = state.config();
             if state.frps.lock().map(|g| g.is_running()).unwrap_or(false) {

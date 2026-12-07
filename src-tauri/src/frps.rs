@@ -387,6 +387,7 @@ impl FrpsManager {
             exe_path: Some(exe.to_string_lossy().to_string()),
             dirty: false,
             connections: Default::default(),
+            remote_addrs: Default::default(),
         };
         m.dirty = false;
         let state = m.state.clone();
@@ -630,14 +631,20 @@ fn upsert_channel(store: &mut ChannelStore, name: &str, proxy_type: &str, conten
     entry.last_start_time = chrono::Local::now().to_rfc3339();
 }
 
-fn remote_addr_for(channel: &FrpsChannel) -> String {
+fn remote_addr_for(channel: &FrpsChannel, subdomain_host: &str) -> String {
     if let Some(port) = channel.remote_port {
         return format!(":{port}");
     }
     if !channel.custom_domains.is_empty() {
         return channel.custom_domains.join(", ");
     }
-    channel.subdomain.clone().unwrap_or_default()
+    if let Some(subdomain) = channel.subdomain.as_deref().filter(|v| !v.is_empty()) {
+        if !subdomain_host.is_empty() {
+            return format!("{subdomain}.{subdomain_host}");
+        }
+        return subdomain.to_string();
+    }
+    String::new()
 }
 
 fn plugin_response(disabled: bool) -> Value {
@@ -752,7 +759,7 @@ fn spawn_plugin(
     });
 }
 
-fn http_get_local(port: u16, path: &str, user: &str, pass: &str) -> Option<Value> {
+pub(crate) fn http_get_local(port: u16, path: &str, user: &str, pass: &str) -> Option<Value> {
     use base64::Engine;
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
@@ -807,6 +814,7 @@ fn merge_dashboard(
     items: &[Value],
     proxy_type: &str,
     server_addr: &str,
+    subdomain_host: &str,
     elapsed: f64,
 ) {
     let mut seen = std::collections::HashSet::new();
@@ -884,7 +892,7 @@ fn merge_dashboard(
             .get("subdomain")
             .and_then(Value::as_str)
             .map(|v| v.to_string());
-        entry.remote_addr = remote_addr_for(entry);
+        entry.remote_addr = remote_addr_for(entry, subdomain_host);
         if !server_addr.is_empty() && !entry.remote_addr.starts_with(&format!("{server_addr}:")) {
             if entry.remote_addr.starts_with(':') {
                 entry.remote_addr = format!("{server_addr}{}", entry.remote_addr);
@@ -943,6 +951,7 @@ fn spawn_dashboard(
         };
         let types = ["tcp", "udp", "http", "https", "stcp", "xtcp", "sudp"];
         let mut last = Instant::now();
+        let mut subdomain_host = String::new();
         loop {
             thread::sleep(Duration::from_millis(1000));
             {
@@ -952,6 +961,15 @@ fn spawn_dashboard(
                 };
                 if !guard.state.running || guard.dashboard_port != Some(port) {
                     break;
+                }
+            }
+            if subdomain_host.is_empty() {
+                if let Some(info) = http_get_local(port, "/api/serverinfo", &user, &pass) {
+                    subdomain_host = info
+                        .get("subdomainHost")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
                 }
             }
             let elapsed = last.elapsed().as_secs_f64();
@@ -967,6 +985,7 @@ fn spawn_dashboard(
                                 items,
                                 proxy_type,
                                 &server_addr,
+                                &subdomain_host,
                                 elapsed,
                             );
                             merged = true;

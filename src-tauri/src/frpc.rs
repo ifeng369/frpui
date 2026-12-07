@@ -7,6 +7,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader};
+use std::net::TcpListener;
 use std::process::{Child, Command, Stdio};
 #[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
@@ -112,6 +113,7 @@ struct FrpcInstance {
     job: Option<isize>,
     started_at: String,
     server_key: String,
+    proxy_names: Vec<String>,
 }
 
 pub struct FrpcManager {
@@ -417,15 +419,20 @@ impl FrpcManager {
 
         let mut spawned = Vec::new();
         let mut readers = Vec::new();
+        let mut statuses = Vec::new();
         for (index, (server, proxies)) in groups.iter().enumerate() {
             let mut group_cfg = cfg.clone();
             group_cfg.server = server.clone();
             group_cfg.proxies = proxies.clone();
+            let admin_user = "frpui".to_string();
+            let admin_pass = crate::models::random_id();
+            let admin_port = pick_admin_port();
             let config_path = match write_runtime_config_named(
                 &paths,
                 &group_cfg,
                 &version,
                 &format!("frpc-{}", index + 1),
+                admin_port.map(|port| (port, admin_user.as_str(), admin_pass.as_str())),
             ) {
                 Ok(path) => path,
                 Err(error) => {
@@ -459,14 +466,19 @@ impl FrpcManager {
             let pid = child.id();
             let job = attach_child_job(&child);
             let server_key = format!("{}:{}", server.addr, server.port);
+            let proxy_names = proxies.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
             spawned.push(FrpcInstance {
                 pid,
                 child,
                 job,
                 started_at: started_at.clone(),
                 server_key: server_key.clone(),
+                proxy_names: proxy_names.clone(),
             });
             readers.push((stdout, stderr, pid, server_key));
+            if let Some(port) = admin_port {
+                statuses.push((pid, port, admin_user, admin_pass, proxy_names));
+            }
         }
 
         let pid = spawned[0].pid;
@@ -482,6 +494,7 @@ impl FrpcManager {
             exe_path: Some(exe.to_string_lossy().to_string()),
             dirty: false,
             connections,
+            remote_addrs: HashMap::new(),
         };
         {
             let mut m = manager.lock().map_err(|_| "frpc 状态锁失败")?;
@@ -499,6 +512,9 @@ impl FrpcManager {
                 spawn_reader(stderr, manager.clone(), app.clone(), server_key.clone());
             }
             spawn_monitor(manager.clone(), app.clone(), pid);
+        }
+        for (pid, port, user, pass, names) in statuses {
+            spawn_status(manager.clone(), app.clone(), pid, port, user, pass, names);
         }
 
         thread::sleep(Duration::from_millis(700));
@@ -636,6 +652,81 @@ fn spawn_reader<R: std::io::Read + Send + 'static>(
     });
 }
 
+fn pick_admin_port() -> Option<u16> {
+    TcpListener::bind(("127.0.0.1", 0))
+        .ok()?
+        .local_addr()
+        .ok()
+        .map(|addr| addr.port())
+}
+
+fn spawn_status(
+    manager: Arc<Mutex<FrpcManager>>,
+    app: AppHandle,
+    pid: u32,
+    port: u16,
+    user: String,
+    pass: String,
+    proxy_names: Vec<String>,
+) {
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_millis(1000));
+        let alive = manager
+            .lock()
+            .map(|guard| guard.instances.iter().any(|item| item.pid == pid))
+            .unwrap_or(false);
+        if !alive {
+            break;
+        }
+        let Some(value) = crate::frps::http_get_local(port, "/api/status", &user, &pass) else {
+            continue;
+        };
+        let mut remote = HashMap::new();
+        for kind in ["tcp", "udp", "http", "https", "stcp", "xtcp", "sudp"] {
+            if let Some(items) = value.get(kind).and_then(Value::as_array) {
+                for item in items {
+                    let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+                    let addr = item
+                        .get("remote_addr")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if !name.is_empty() && !addr.is_empty() {
+                        remote.insert(name.to_string(), addr.to_string());
+                    }
+                }
+            }
+        }
+        let mut update = None;
+        {
+            let mut guard = match manager.lock() {
+                Ok(guard) => guard,
+                Err(_) => break,
+            };
+            if !guard.instances.iter().any(|item| item.pid == pid) {
+                break;
+            }
+            let mut changed = false;
+            for name in &proxy_names {
+                if guard.state.remote_addrs.remove(name).is_some() {
+                    changed = true;
+                }
+            }
+            for (name, addr) in remote {
+                if guard.state.remote_addrs.get(&name) != Some(&addr) {
+                    guard.state.remote_addrs.insert(name, addr);
+                    changed = true;
+                }
+            }
+            if changed {
+                update = Some(guard.state.clone());
+            }
+        }
+        if let Some(state) = update {
+            emit_event(&app, "frpc.state", serde_json::to_value(state).unwrap_or(Value::Null));
+        }
+    });
+}
+
 fn spawn_monitor(manager: Arc<Mutex<FrpcManager>>, app: AppHandle, pid: u32) {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_millis(300));
@@ -659,6 +750,9 @@ fn spawn_monitor(manager: Arc<Mutex<FrpcManager>>, app: AppHandle, pid: u32) {
                 }
                 guard.last_exit_code = Some(code);
                 guard.state.connections.remove(&instance.server_key);
+                for name in &instance.proxy_names {
+                    guard.state.remote_addrs.remove(name);
+                }
                 if guard.instances.is_empty() {
                     guard.state = FrpcState::default();
                     guard.dirty = false;
@@ -727,14 +821,15 @@ fn write_runtime_config_named(
     cfg: &AppConfig,
     version: &str,
     name: &str,
+    admin: Option<(u16, &str, &str)>,
 ) -> Result<std::path::PathBuf, String> {
     let use_toml = compare_versions(version, "0.52.0") != Ordering::Less || !is_parsable(version);
     let toml_path = paths.toml_file().with_file_name(format!("{name}.toml"));
     let ini_path = paths.ini_file().with_file_name(format!("{name}.ini"));
     let (path, alt, content) = if use_toml {
-        (toml_path, ini_path, build_toml(cfg))
+        (toml_path, ini_path, build_toml(cfg, admin))
     } else {
-        (ini_path, toml_path, build_ini(cfg))
+        (ini_path, toml_path, build_ini(cfg, admin))
     };
     if alt.exists() {
         let _ = fs::remove_file(alt);
@@ -747,7 +842,7 @@ fn quote(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into())
 }
 
-pub fn build_toml(cfg: &AppConfig) -> String {
+pub fn build_toml(cfg: &AppConfig, admin: Option<(u16, &str, &str)>) -> String {
     let mut out = String::new();
     out.push_str("# Generated by FrpUI. Do not edit manually.\n");
     out.push_str(&format!("serverAddr = {}\n", quote(&cfg.server.addr)));
@@ -757,7 +852,14 @@ pub fn build_toml(cfg: &AppConfig) -> String {
         out.push_str(&format!("auth.token = {}\n", quote(&cfg.server.token)));
     }
     out.push_str("loginFailExit = false\n");
-    out.push_str("log.level = \"info\"\n\n");
+    out.push_str("log.level = \"info\"\n");
+    if let Some((port, user, pass)) = admin {
+        out.push_str("webServer.addr = \"127.0.0.1\"\n");
+        out.push_str(&format!("webServer.port = {port}\n"));
+        out.push_str(&format!("webServer.user = {}\n", quote(user)));
+        out.push_str(&format!("webServer.password = {}\n", quote(pass)));
+    }
+    out.push('\n');
 
     for p in cfg.proxies.iter().filter(|p| p.enabled) {
         out.push_str("[[proxies]]\n");
@@ -789,7 +891,7 @@ pub fn build_toml(cfg: &AppConfig) -> String {
     out
 }
 
-pub fn build_ini(cfg: &AppConfig) -> String {
+pub fn build_ini(cfg: &AppConfig, admin: Option<(u16, &str, &str)>) -> String {
     let mut out = String::new();
     out.push_str("[common]\n");
     out.push_str(&format!("server_addr = {}\n", cfg.server.addr));
@@ -798,7 +900,15 @@ pub fn build_ini(cfg: &AppConfig) -> String {
         out.push_str(&format!("token = {}\n", cfg.server.token));
     }
     out.push_str("login_fail_exit = false\n");
-    out.push_str("log_level = info\n\n");
+    out.push_str("log_level = info\n");
+    if let Some((port, user, pass)) = admin {
+        out.push_str("\n[webServer]\n");
+        out.push_str("addr = 127.0.0.1\n");
+        out.push_str(&format!("port = {port}\n"));
+        out.push_str(&format!("user = {user}\n"));
+        out.push_str(&format!("password = {pass}\n"));
+    }
+    out.push('\n');
 
     for p in cfg.proxies.iter().filter(|p| p.enabled) {
         out.push_str(&format!("[{}]\n", p.name));

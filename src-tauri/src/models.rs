@@ -208,6 +208,7 @@ pub struct FrpcState {
     pub exe_path: Option<String>,
     pub dirty: bool,
     pub connections: HashMap<String, bool>,
+    pub remote_addrs: HashMap<String, String>,
 }
 
 impl Default for FrpcState {
@@ -220,6 +221,7 @@ impl Default for FrpcState {
             exe_path: None,
             dirty: false,
             connections: HashMap::new(),
+            remote_addrs: HashMap::new(),
         }
     }
 }

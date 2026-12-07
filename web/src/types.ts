@@ -89,6 +89,7 @@ export interface FrpcState {
   exePath: string | null;
   dirty: boolean;
   connections?: Record<string, boolean>;
+  remoteAddrs?: Record<string, string>;
 }
 
 export interface FrpcRelease {

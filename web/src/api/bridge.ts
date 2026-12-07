@@ -166,6 +166,7 @@ export const api = {
   setChannelEnabled: (name: string, enabled: boolean) =>
     call<FrpsChannel>('frps.channel.setEnabled', { name, enabled }),
   channelDetail: (name: string) => call<FrpsChannel>('frps.channel.detail', { name }),
+  deleteChannel: (name: string) => call<{ ok: boolean }>('frps.channel.delete', { name }),
   forceCloseChannel: () => call<{ ok: boolean }>('frps.channel.forceClose', {}, 90000),
   start: () => call<FrpcState>('frpc.start', {}, 60000),
   stop: () => call<FrpcState>('frpc.stop', {}, 60000),

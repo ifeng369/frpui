@@ -13,6 +13,7 @@ import {
   TimeIcon
 } from 'tdesign-icons-vue-next';
 import ProxyDialog from '@/components/ProxyDialog.vue';
+import { api } from '@/api/bridge';
 import {
   copyText,
   openLogs,
@@ -109,6 +110,14 @@ function localAddress(proxy: ProxyConfig) {
 }
 
 function remoteAddress(proxy: ProxyConfig) {
+  const actual = state.frpc.remoteAddrs?.[proxy.name];
+  if (actual && (proxy.type === 'http' || proxy.type === 'https')) {
+    return actual.replace(/:\d+$/, '');
+  }
+  if (actual && (proxy.type === 'tcp' || proxy.type === 'udp')) {
+    return actual;
+  }
+
   if (proxy.type === 'tcp' || proxy.type === 'udp') {
     if (!proxy.remotePort) return '未设置远程端口';
     return proxy.serverAddr ? `${proxy.serverAddr}:${proxy.remotePort}` : `远程端口 ${proxy.remotePort}`;
@@ -132,6 +141,20 @@ function remoteMuted(proxy: ProxyConfig) {
 
 function proxyEnabledLabel(proxy: ProxyConfig) {
   return proxy.enabled ? '停用' : '启用';
+}
+
+function isWebProxy(proxy: ProxyConfig) {
+  return proxy.type === 'http' || proxy.type === 'https';
+}
+
+function remoteUrl(proxy: ProxyConfig) {
+  if (!isWebProxy(proxy) || remoteMuted(proxy)) return '';
+  return `${proxy.type}://${remoteAddress(proxy)}`;
+}
+
+function openRemote(proxy: ProxyConfig) {
+  const url = remoteUrl(proxy);
+  if (url) void api.openExternal(url);
 }
 
 const hasInstalled = computed(() => state.installed.length > 0);
@@ -245,7 +268,14 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
           <div class="addr-block remote">
             <div class="addr-label">远程地址</div>
             <div class="addr-value">
-              <span class="addr-text" :class="{ muted: remoteMuted(proxy) }">{{ remoteAddress(proxy) }}</span>
+              <a
+                v-if="isWebProxy(proxy) && !remoteMuted(proxy)"
+                class="addr-text addr-link"
+                :href="remoteUrl(proxy)"
+                :title="remoteUrl(proxy)"
+                @click.prevent="openRemote(proxy)"
+              >{{ remoteAddress(proxy) }}</a>
+              <span v-else class="addr-text" :class="{ muted: remoteMuted(proxy) }">{{ remoteAddress(proxy) }}</span>
               <button
                 v-if="!remoteMuted(proxy)"
                 class="copy-btn"
@@ -648,6 +678,15 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 
 .addr-text.muted {
   color: #a7afbd;
+}
+
+.addr-link {
+  color: #2f54eb;
+  cursor: pointer;
+}
+
+.addr-link:hover {
+  text-decoration: underline;
 }
 
 .copy-btn {

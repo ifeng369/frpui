@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { CopyIcon, PlayCircleIcon, StopCircleIcon, TimeIcon } from 'tdesign-icons-vue-next';
-import { MessagePlugin } from 'tdesign-vue-next';
-import { copyText, openLogs, restartFrps, saveFrps, startFrps, state, stopFrps, toggleChannel } from '@/stores/app';
+import { CopyIcon, DeleteIcon, PlayCircleIcon, StopCircleIcon, TimeIcon } from 'tdesign-icons-vue-next';
+import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next';
+import { copyText, deleteChannel, openLogs, restartFrps, saveFrps, startFrps, state, stopFrps, toggleChannel } from '@/stores/app';
+import { api } from '@/api/bridge';
 import { formatBytes } from '@/utils/format';
 import type { FrpsChannel } from '@/types';
 
@@ -12,6 +13,7 @@ const bindPortText = ref(String(state.frps.bindPort));
 const tokenText = ref(state.frps.token);
 const httpPortText = ref(state.frps.vhostHttpPort ? String(state.frps.vhostHttpPort) : '');
 const httpsPortText = ref(state.frps.vhostHttpsPort ? String(state.frps.vhostHttpsPort) : '');
+const subdomainText = ref(state.frps.subdomainHost);
 
 watch(
   () => state.frps.bindPort,
@@ -29,10 +31,34 @@ watch(
   () => state.frps.vhostHttpsPort,
   (value) => (httpsPortText.value = value ? String(value) : '')
 );
+watch(
+  () => state.frps.subdomainHost,
+  (value) => (subdomainText.value = value)
+);
 
 function openDetail(channel: FrpsChannel) {
   detail.value = { ...channel };
   detailVisible.value = true;
+}
+
+function confirmDelete(channel: FrpsChannel) {
+  if (channel.online) {
+    MessagePlugin.warning('通道在线，无法删除；请先在客户端停止该代理');
+    return;
+  }
+  const dialog = DialogPlugin.confirm({
+    header: '删除通道',
+    body: `确定删除离线通道「${channel.name}」吗？`,
+    theme: 'warning',
+    confirmBtn: '删除',
+    cancelBtn: '取消',
+    placement: 'center',
+    onConfirm: async () => {
+      await deleteChannel(channel.name);
+      dialog.destroy();
+    },
+    onCancel: () => dialog.destroy()
+  });
 }
 
 function rate(value: number) {
@@ -55,6 +81,18 @@ function remote(channel: FrpsChannel) {
   return channel.customDomains?.join(', ') || channel.subdomain || '-';
 }
 
+function remoteUrl(channel: FrpsChannel) {
+  if (channel.type !== 'http' && channel.type !== 'https') return '';
+  const addr = remote(channel);
+  if (!addr || addr === '-') return '';
+  return `${channel.type}://${addr}`;
+}
+
+function openRemote(channel: FrpsChannel) {
+  const url = remoteUrl(channel);
+  if (url) void api.openExternal(url);
+}
+
 function commitBindPort() {
   const port = Math.floor(Number(bindPortText.value));
   if (!Number.isFinite(port) || port < 1 || port > 65535) {
@@ -70,6 +108,26 @@ function commitBindPort() {
 function commitToken() {
   if (tokenText.value === state.frps.token) return;
   state.frps.token = tokenText.value;
+  void saveFrps(false);
+}
+
+function commitSubdomain() {
+  const value = subdomainText.value
+    .trim()
+    .toLowerCase()
+    .replace(/^\*\./, '')
+    .replace(/^\.+|\.+$/g, '');
+  if (value && !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(value)) {
+    MessagePlugin.warning('子域名根格式不正确，例如 frp.example.com');
+    subdomainText.value = state.frps.subdomainHost;
+    return;
+  }
+  if (value === state.frps.subdomainHost) {
+    subdomainText.value = value;
+    return;
+  }
+  state.frps.subdomainHost = value;
+  subdomainText.value = value;
   void saveFrps(false);
 }
 
@@ -136,24 +194,38 @@ function commitOptionalPort(kind: 'http' | 'https') {
       </div>
 
       <div class="frps-fields">
-        <div class="field port">
-          <span class="label" title="frps 服务端口">服务端口</span>
-          <t-input v-model="bindPortText" size="small" @blur="commitBindPort" @enter="commitBindPort" />
+        <div class="frps-row">
+          <div class="field">
+            <span class="label">子域名根</span>
+            <t-input
+              v-model="subdomainText"
+              size="small"
+              placeholder="例如 frp.example.com（留空则不支持 subdomain）"
+              @blur="commitSubdomain"
+              @enter="commitSubdomain"
+            />
+          </div>
+          <div class="field">
+            <span class="label">Token</span>
+            <t-input v-model="tokenText" type="password" size="small" @blur="commitToken" @enter="commitToken" />
+          </div>
         </div>
-        <div class="field">
-          <span class="label">Token</span>
-          <t-input v-model="tokenText" type="password" size="small" @blur="commitToken" @enter="commitToken" />
-        </div>
-        <div class="field port">
-          <span class="label" title="HTTP 端口">HTTP端口</span>
-          <t-input v-model="httpPortText" size="small" @blur="commitOptionalPort('http')" @enter="commitOptionalPort('http')" />
-        </div>
-        <div class="field port">
-          <span class="label" title="HTTPS 端口">HTTPS端口</span>
-          <t-input v-model="httpsPortText" size="small" @blur="commitOptionalPort('https')" @enter="commitOptionalPort('https')" />
+        <div class="frps-row ports">
+          <div class="field port">
+            <span class="label" title="frps 服务端口">服务端口</span>
+            <t-input v-model="bindPortText" size="small" @blur="commitBindPort" @enter="commitBindPort" />
+          </div>
+          <div class="field port">
+            <span class="label" title="HTTP 代理端口">HTTP代理端口</span>
+            <t-input v-model="httpPortText" size="small" @blur="commitOptionalPort('http')" @enter="commitOptionalPort('http')" />
+          </div>
+          <div class="field port">
+            <span class="label" title="HTTPS 代理端口">HTTPS代理端口</span>
+            <t-input v-model="httpsPortText" size="small" @blur="commitOptionalPort('https')" @enter="commitOptionalPort('https')" />
+          </div>
         </div>
       </div>
-      <p class="tip">HTTP/HTTPS 端口留空或 0 表示不启用。停用通道后，新连接会被拒绝；已建立的 TCP 连接需重启 frps 才会断开。</p>
+      <p class="tip">HTTP/HTTPS 端口留空或 0 表示不启用；子域名根留空则代理只能使用完整自定义域名。停用通道后，新连接会被拒绝；已建立的 TCP 连接需重启 frps 才会断开。</p>
     </section>
 
     <section class="card">
@@ -188,7 +260,14 @@ function commitOptionalPort(kind: 'http' | 'https') {
           <div class="addr">
             <span class="addr-label">远程地址</span>
             <span class="addr-value">
-              <span class="addr-text">{{ remote(channel) }}</span>
+              <a
+                v-if="remoteUrl(channel)"
+                class="addr-text addr-link"
+                :href="remoteUrl(channel)"
+                :title="remoteUrl(channel)"
+                @click.prevent="openRemote(channel)"
+              >{{ remote(channel) }}</a>
+              <span v-else class="addr-text">{{ remote(channel) }}</span>
               <button v-if="remote(channel) !== '-'" class="copy-btn" type="button" title="复制远程地址" @click="copyText(remote(channel))">
                 <CopyIcon />
               </button>
@@ -198,6 +277,9 @@ function commitOptionalPort(kind: 'http' | 'https') {
         <div class="row-actions">
           <t-tag size="small" variant="light" :theme="channel.online ? 'success' : 'default'">{{ channel.online ? '在线' : '离线' }}</t-tag>
           <t-button variant="text" theme="primary" size="small" @click="openDetail(channel)">详情</t-button>
+          <t-button v-if="!channel.online" variant="text" theme="danger" size="small" title="删除通道" @click="confirmDelete(channel)">
+            <DeleteIcon />
+          </t-button>
           <t-switch :value="!channel.disabled" @change="(value: any) => toggleChannel(channel, !!value)" />
         </div>
       </div>
@@ -243,7 +325,9 @@ function commitOptionalPort(kind: 'http' | 'https') {
 .runtime.on { color: #00875a; }
 .runtime.on .runtime-dot { background: #00a870; box-shadow: 0 0 0 3px rgba(0, 168, 112, 0.12); }
 .runtime-ver { color: #7d9bff; font-size: 12px; }
-.frps-fields { display: grid; grid-template-columns: 132px minmax(0, 1fr) 132px 132px; align-items: center; gap: 12px; }
+.frps-fields { display: flex; flex-direction: column; gap: 10px; }
+.frps-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.frps-row.ports { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .field {
   display: flex;
   align-items: center;
@@ -301,6 +385,12 @@ function commitOptionalPort(kind: 'http' | 'https') {
   border: 1px solid #eef1f6;
   border-radius: 10px;
   margin-bottom: 8px;
+  background: #fff;
+  transition: border-color 0.18s, box-shadow 0.18s, opacity 0.18s;
+}
+.channel-row:hover {
+  border-color: #d8e1f7;
+  box-shadow: 0 4px 14px rgba(32, 58, 122, 0.06);
 }
 .channel-row.disabled { background: #fafbfc; }
 .type-badge { grid-area: type; justify-self: center; align-self: center; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; font-size: 11px; font-weight: 700; letter-spacing: 0.2px; }
@@ -324,6 +414,8 @@ function commitOptionalPort(kind: 'http' | 'https') {
 .addr-label { flex: none; font-size: 11.5px; color: #9aa3b2; }
 .addr-value { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .addr-text { font-size: 13px; color: #1f2329; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.addr-link { color: #2f54eb; cursor: pointer; }
+.addr-link:hover { text-decoration: underline; }
 .copy-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; padding: 0; border: 0; background: transparent; color: #2f54eb; cursor: pointer; }
 .copy-btn:hover { color: #1d39c4; }
 .copy-btn :deep(svg) { width: 14px; height: 14px; }
