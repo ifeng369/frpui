@@ -384,8 +384,8 @@ function commitOptionalPort(kind: 'http' | 'https') {
 .empty { display: flex; align-items: center; justify-content: center; gap: 8px; color: #8a94a6; font-size: 13px; padding: 26px 0; }
 .channel-row {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) auto;
-  grid-template-areas: 'type one actions' 'type client actions' 'type local actions' 'type remote actions';
+  grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-areas: 'type name local actions' 'type client remote actions';
   column-gap: 10px; row-gap: 3px;
   align-items: center;
   padding: 10px 12px;
@@ -407,7 +407,7 @@ function commitOptionalPort(kind: 'http' | 'https') {
 .type-https { background: #fff4e6; color: #e08b00; }
 .type-stcp, .type-xtcp { background: #f4edff; color: #7d48d9; }
 .type-sudp { background: #fdeef4; color: #d94b8a; }
-.line-one { grid-area: one; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.line-one { grid-area: name; display: flex; align-items: center; gap: 4px; min-width: 0; }
 .name-label { flex: none; font-size: 11.5px; color: #9aa3b2; }
 .name { font-size: 13px; color: #1f2329; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stat { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: #8a94a6; white-space: nowrap; }
