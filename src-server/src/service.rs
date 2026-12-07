@@ -690,22 +690,39 @@ fn install_fpk(path: &std::path::Path) -> Result<(), String> {
     }
     #[cfg(unix)]
     {
-        use std::process::{Command, Stdio};
-        let cli = if std::path::Path::new("/usr/bin/appcenter-cli").exists() {
-            "/usr/bin/appcenter-cli"
-        } else {
-            "appcenter-cli"
-        };
-        Command::new("setsid")
-            .arg(cli)
-            .arg("install-fpk")
-            .arg(path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| format!("启动安装程序失败：{e}"))
+        use std::process::Command;
+        let candidates = [
+            "/usr/bin/appcenter-cli",
+            "/usr/local/bin/appcenter-cli",
+            "/usr/sbin/appcenter-cli",
+            "/usr/local/sbin/appcenter-cli",
+        ];
+        let cli = candidates
+            .iter()
+            .find(|candidate| std::path::Path::new(candidate).exists())
+            .copied()
+            .unwrap_or("appcenter-cli");
+
+        let mut errors = Vec::new();
+        for subcommand in ["install-local", "install-fpk"] {
+            let output = Command::new(cli)
+                .arg(subcommand)
+                .arg(path)
+                .output()
+                .map_err(|e| format!("启动安装程序失败：{e}"))?;
+            if output.status.success() {
+                return Ok(());
+            }
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            let detail = if !stderr.is_empty() { stderr } else { stdout };
+            errors.push(format!(
+                "{subcommand} 退出码 {:?}：{}",
+                output.status.code(),
+                if detail.is_empty() { "无输出" } else { &detail }
+            ));
+        }
+        Err(format!("安装失败：{}", errors.join("；")))
     }
     #[cfg(not(unix))]
     {

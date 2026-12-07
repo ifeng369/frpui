@@ -624,19 +624,25 @@ export async function downloadAppUpdate() {
   }
 }
 
+let appUpdateInstalling = false;
+
 export async function installAppUpdate() {
   if (!state.appUpdatePath) {
     MessagePlugin.warning('请先下载更新包');
     return;
   }
+  if (appUpdateInstalling) return;
+  appUpdateInstalling = true;
+  MessagePlugin.info({
+    content: isHttpMode ? '正在安装更新，页面可能短暂断开…' : '正在重启并安装更新…',
+    duration: 3000
+  });
   try {
     await api.installAppUpdate(state.appUpdatePath);
-    MessagePlugin.info({
-      content: isHttpMode ? '正在安装更新，页面可能短暂断开…' : '正在重启并安装更新…',
-      duration: 3000
-    });
   } catch (error) {
     MessagePlugin.error({ content: `安装更新失败：${errorMessage(error)}`, duration: 6000 });
+  } finally {
+    appUpdateInstalling = false;
   }
 }
 

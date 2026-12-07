@@ -356,7 +356,7 @@ export const api = {
       0
     ),
   installAppUpdate: (path: string) =>
-    call<{ ok: boolean; restarting: boolean }>('app.update.install', { path }, 30000)
+    call<{ ok: boolean; restarting: boolean }>('app.update.install', { path }, 120000)
 };
 
 import { on as onEvent } from './events';
