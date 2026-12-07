@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { h } from 'vue';
+import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next';
 import {
   CloudDownloadIcon,
   InfoCircleIcon,
@@ -76,6 +78,28 @@ function downloadUpdate() {
 function installUpdate() {
   void installAppUpdate();
 }
+
+async function showUpdateLog() {
+  try {
+    const result = await api.appUpdateLog();
+    DialogPlugin.alert({
+      header: '更新日志',
+      body: () =>
+        h(
+          'div',
+          { class: 'update-log-wrap' },
+          [
+            h('div', { class: 'update-log-path' }, result.path),
+            h('pre', { class: 'update-log' }, result.content || '暂无更新日志')
+          ]
+        ),
+      confirmBtn: '关闭',
+      theme: 'info'
+    });
+  } catch (error) {
+    MessagePlugin.error({ content: `读取更新日志失败：${String(error)}`, duration: 6000 });
+  }
+}
 </script>
 
 <template>
@@ -92,6 +116,9 @@ function installUpdate() {
         @click="checkUpdate"
       >
         检查更新
+      </t-button>
+      <t-button class="update-log-button" variant="text" size="small" @click="showUpdateLog">
+        更新日志
       </t-button>
       <p class="about-desc">
         FrpUI 是一个基于 frp 的可视化内网穿透客户端，帮助你用最简单的方式把本地服务安全地暴露到公网。
@@ -406,4 +433,33 @@ function installUpdate() {
   font-size: 11.5px;
 }
 
+
+.update-log-button {
+  margin-left: 6px;
+}
+
+.update-log-wrap {
+  max-width: 860px;
+}
+
+.update-log-path {
+  margin-bottom: 8px;
+  color: #5b6473;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.update-log {
+  max-height: 420px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #dbe4ff;
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
 </style>

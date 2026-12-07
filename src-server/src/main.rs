@@ -180,6 +180,7 @@ fn is_write_method(method: &str) -> bool {
             | "frps.channel.detail"
             | "logs.read"
             | "app.update.check"
+            | "app.update.log"
     )
 }
 

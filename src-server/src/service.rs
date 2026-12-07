@@ -608,8 +608,16 @@ impl Service {
             }
             "app.update.install" => {
                 let path = str_param(&params, "path").ok_or_else(|| "缺少安装包路径".to_string())?;
-                install_fpk(std::path::Path::new(&path))?;
+                install_fpk(&self.paths, std::path::Path::new(&path))?;
                 Ok(json!({ "ok": true, "restarting": true }))
+            }
+            "app.update.log" => {
+                let path = update_log_path(&self.paths);
+                let content = std::fs::read_to_string(&path).unwrap_or_default();
+                Ok(json!({
+                    "path": path.to_string_lossy(),
+                    "content": content
+                }))
             }
             "window.minimize" | "window.show" | "window.close" | "window.confirmClose" | "window.cancelClose"
             | "window.startDrag" | "window.startResize" | "tray.hide" | "tray.showMain" | "tray.quit"
@@ -684,10 +692,60 @@ fn current_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
-fn install_fpk(path: &std::path::Path) -> Result<(), String> {
-    if !path.exists() {
-        return Err("安装包不存在".into());
+fn update_log_path(paths: &AppPaths) -> std::path::PathBuf {
+    paths.logs_dir().join("update.log")
+}
+
+fn append_update_log(paths: &AppPaths, text: &str) {
+    let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+    let mut block = String::new();
+    for part in text.lines() {
+        block.push_str(&format!("[{stamp}] {part}\n"));
     }
+    if block.is_empty() {
+        return;
+    }
+    use std::io::Write;
+    let path = update_log_path(paths);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = file.write_all(block.as_bytes());
+    }
+    #[cfg(unix)]
+    {
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("/var/log/frpui-update.log")
+        {
+            let _ = file.write_all(block.as_bytes());
+        }
+        let _ = std::process::Command::new("logger")
+            .arg("-t")
+            .arg("frpui-update")
+            .arg(text)
+            .status();
+    }
+}
+
+fn install_fpk(paths: &AppPaths, path: &std::path::Path) -> Result<(), String> {
+    if !path.exists() {
+        let message = format!("安装包不存在：{}", path.display());
+        append_update_log(paths, &message);
+        return Err(message);
+    }
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    append_update_log(
+        paths,
+        &format!(
+            "开始安装 FPK\n当前版本：{}\n安装包：{}（{} 字节）",
+            current_version(),
+            path.display(),
+            size
+        ),
+    );
     #[cfg(unix)]
     {
         use std::process::{Command, Stdio};
@@ -702,27 +760,62 @@ fn install_fpk(path: &std::path::Path) -> Result<(), String> {
             .find(|candidate| std::path::Path::new(candidate).exists())
             .copied()
             .unwrap_or("appcenter-cli");
+        append_update_log(paths, &format!("执行命令：{} install-fpk {}", cli, path.display()));
 
-        let output = Command::new(cli)
+        let output = match Command::new(cli)
             .arg("install-fpk")
             .arg(path)
             .stdin(Stdio::null())
             .output()
-            .map_err(|e| format!("启动 appcenter-cli 失败：{e}"))?;
+        {
+            Ok(output) => output,
+            Err(e) => {
+                let message = format!("启动 appcenter-cli 失败：{e}");
+                append_update_log(paths, &message);
+                return Err(message);
+            }
+        };
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        append_update_log(
+            paths,
+            &format!(
+                "appcenter-cli 退出码：{:?}\nstdout：\n{}\nstderr：\n{}",
+                output.status.code(),
+                if stdout.is_empty() { "(空)" } else { &stdout },
+                if stderr.is_empty() { "(空)" } else { &stderr }
+            ),
+        );
+
+        if let Ok(list) = Command::new(cli).arg("list").stdin(Stdio::null()).output() {
+            let list_text = String::from_utf8_lossy(&list.stdout).trim().to_string();
+            append_update_log(
+                paths,
+                &format!(
+                    "appcenter-cli list 退出码：{:?}\n{}",
+                    list.status.code(),
+                    if list_text.is_empty() { "(空)" } else { &list_text }
+                ),
+            );
+        }
+
         if output.status.success() {
+            append_update_log(paths, "安装命令执行完成");
             return Ok(());
         }
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let detail = if !stderr.is_empty() { stderr } else { stdout };
-        Err(format!(
-            "安装失败，appcenter-cli 退出码 {:?}：{}",
+        let message = format!(
+            "安装失败：appcenter-cli 退出码 {:?}，{}",
             output.status.code(),
             if detail.is_empty() { "无输出" } else { &detail }
-        ))
+        );
+        append_update_log(paths, &message);
+        Err(message)
     }
     #[cfg(not(unix))]
     {
-        Err("NAS 安装仅支持 Linux".into())
+        let message = "NAS 安装仅支持 Linux".to_string();
+        append_update_log(paths, &message);
+        Err(message)
     }
 }

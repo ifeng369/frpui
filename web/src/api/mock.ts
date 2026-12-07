@@ -461,6 +461,12 @@ export async function mockCall(method: string, params: any): Promise<any> {
     case 'app.update.install':
       return { ok: true, restarting: true };
 
+    case 'app.update.log':
+      return {
+        path: 'C:\\Users\\Administrator\\AppData\\Local\\FrpUI\\logs\\update.log',
+        content: '[2026-12-07 15:00:00] 开始安装 FPK\n[2026-12-07 15:00:01] 安装命令执行完成'
+      };
+
     case 'window.state':
       return { maximized: false };
 

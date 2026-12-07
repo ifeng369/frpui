@@ -355,6 +355,8 @@ export const api = {
       },
       0
     ),
+  appUpdateLog: () =>
+    call<{ path: string; content: string }>('app.update.log', {}, 10000),
   installAppUpdate: (path: string) =>
     call<{ ok: boolean; restarting: boolean }>('app.update.install', { path }, 120000)
 };
