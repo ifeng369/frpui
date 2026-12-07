@@ -731,6 +731,13 @@ fn append_update_log(paths: &AppPaths, text: &str) {
 }
 
 fn install_fpk(paths: &AppPaths, path: &std::path::Path) -> Result<(), String> {
+    let log_path = update_log_path(paths);
+    if let Some(parent) = log_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&log_path, "");
+    #[cfg(unix)]
+    let _ = std::fs::write("/var/log/frpui-update.log", "");
     if !path.exists() {
         let message = format!("安装包不存在：{}", path.display());
         append_update_log(paths, &message);

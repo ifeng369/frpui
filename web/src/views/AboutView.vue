@@ -89,10 +89,43 @@ async function showUpdateLog() {
       body: () =>
         h(
           'div',
-          { class: 'update-log-wrap' },
+          {
+            class: 'update-log-wrap',
+            style: { width: '100%', maxWidth: '860px', overflow: 'hidden' }
+          },
           [
-            h('div', { class: 'update-log-path' }, result.path),
-            h('pre', { class: 'update-log' }, result.content || '暂无更新日志')
+            h(
+              'div',
+              {
+                class: 'update-log-path',
+                style: { marginBottom: '8px', color: '#5b6473', fontSize: '12px', wordBreak: 'break-all' }
+              },
+              result.path
+            ),
+            h(
+              'pre',
+              {
+                class: 'update-log',
+                style: {
+                  maxHeight: '55vh',
+                  maxWidth: '100%',
+                  boxSizing: 'border-box',
+                  overflow: 'auto',
+                  margin: '0',
+                  padding: '12px',
+                  borderRadius: '8px',
+                  background: '#0f172a',
+                  color: '#dbe4ff',
+                  fontSize: '12px',
+                  lineHeight: '1.65',
+                  whiteSpace: 'pre-wrap',
+                  overflowWrap: 'anywhere',
+                  wordBreak: 'break-word',
+                  tabSize: '4'
+                }
+              },
+              result.content || '暂无更新日志'
+            )
           ]
         ),
       confirmBtn: '关闭',
