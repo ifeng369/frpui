@@ -20,8 +20,21 @@ pub struct Service {
     frps: Arc<Mutex<FrpsManager>>,
     channels: Arc<Mutex<ChannelStore>>,
     client: reqwest::Client,
-    downloads: Mutex<HashMap<String, CancellationToken>>,
+    downloads: Arc<Mutex<HashMap<String, CancellationToken>>>,
     ready: AtomicBool,
+}
+
+struct DownloadGuard {
+    downloads: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    version: String,
+}
+
+impl Drop for DownloadGuard {
+    fn drop(&mut self) {
+        if let Ok(mut downloads) = self.downloads.lock() {
+            downloads.remove(&self.version);
+        }
+    }
 }
 
 impl Service {
@@ -40,7 +53,7 @@ impl Service {
             paths,
             config: Mutex::new(cfg),
             client,
-            downloads: Mutex::new(HashMap::new()),
+            downloads: Arc::new(Mutex::new(HashMap::new())),
             ready: AtomicBool::new(false),
         }
     }
@@ -154,7 +167,7 @@ impl Service {
         let app = AppHandle;
         match method {
             "app.info" => Ok(json!({
-                "version": env!("CARGO_PKG_VERSION"),
+                "version": current_version(),
                 "dataDir": self.paths.root.to_string_lossy(),
                 "logPath": self.paths.log_file().to_string_lossy(),
                 "os": std::env::consts::OS,
@@ -472,16 +485,21 @@ impl Service {
                 let token = CancellationToken::new();
                 {
                     let mut downloads = self.downloads.lock().map_err(|_| "下载状态锁失败")?;
-                    if downloads.contains_key(&version) {
-                        return Err("该版本正在下载中".into());
+                    if let Some(existing) = downloads.get(&version) {
+                        if !existing.is_cancelled() {
+                            return Err("该版本正在下载中".into());
+                        }
+                        downloads.remove(&version);
                     }
                     downloads.insert(version.clone(), token.clone());
                 }
+                let _guard = DownloadGuard {
+                    downloads: self.downloads.clone(),
+                    version: version.clone(),
+                };
                 let cfg = self.config();
                 let result = release::download_and_install(&app, &self.paths, &self.client, &version, &url, size, &cfg.settings.download_proxy, token).await;
-                if let Ok(mut downloads) = self.downloads.lock() {
-                    downloads.remove(&version);
-                }
+                drop(_guard);
                 let installed = result?;
                 let mut cfg = self.config();
                 let active = self.frpc.lock().ok().and_then(|g| g.active_version(cfg.active_version.as_deref()));
@@ -539,12 +557,16 @@ impl Service {
                 "path": self.paths.root.to_string_lossy(),
                 "message": "NAS 模式不支持打开本地文件夹"
             })),
-            "app.update.check" => Ok(json!({
-                "currentVersion": env!("CARGO_PKG_VERSION"),
-                "latestVersion": env!("CARGO_PKG_VERSION"),
-                "hasUpdate": false,
-                "release": null
-            })),
+            "app.update.check" => {
+                let cfg = self.config();
+                let result = crate::self_update::check(
+                    &self.client,
+                    &cfg.settings.download_proxy,
+                    &current_version(),
+                )
+                .await?;
+                Ok(serde_json::to_value(result).unwrap_or(Value::Null))
+            }
             "app.update.download" | "app.update.install" => Err("NAS 版本请通过 FPK 升级".into()),
             "window.minimize" | "window.show" | "window.close" | "window.confirmClose" | "window.cancelClose"
             | "window.startDrag" | "window.startResize" | "tray.hide" | "tray.showMain" | "tray.quit"
@@ -597,4 +619,11 @@ fn validate_proxies(proxies: &[ProxyConfig]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn current_version() -> String {
+    std::env::var("FRPUI_VERSION")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
 }

@@ -94,14 +94,14 @@ function selectedActive(target: 'frpc' | 'frps') {
 
 function selectedDownloading(target: 'frpc' | 'frps') {
   const progress = state.downloads[selectedVersion(target)];
-  return !!progress && (progress.phase === 'downloading' || progress.phase === 'extracting');
+  return !!progress && state.downloadTargets[selectedVersion(target)] === target && (progress.phase === 'downloading' || progress.phase === 'extracting');
 }
 
 function coreActionLabel(target: 'frpc' | 'frps') {
   const version = selectedVersion(target);
   const progress = state.downloads[version];
-  if (progress?.phase === 'downloading') return `下载中 ${progress.percent ?? 0}%`;
-  if (progress?.phase === 'extracting') return '解压中';
+  if (progress && state.downloadTargets[version] === target && progress.phase === 'downloading') return `下载中 ${progress.percent ?? 0}%`;
+  if (progress && state.downloadTargets[version] === target && progress.phase === 'extracting') return '解压中';
   if (selectedActive(target)) return '已使用';
   if (selectedInstalled(target)) return '使用';
   return '下载';
@@ -123,7 +123,7 @@ async function applySelectedVersion(target: 'frpc' | 'frps') {
     return;
   }
   const progress = state.downloads[version];
-  if (progress && (progress.phase === 'downloading' || progress.phase === 'extracting')) {
+  if (progress && state.downloadTargets[version] === target && (progress.phase === 'downloading' || progress.phase === 'extracting')) {
     await cancelDownload(version);
     return;
   }
@@ -141,7 +141,7 @@ async function applySelectedVersion(target: 'frpc' | 'frps') {
     MessagePlugin.warning('未找到该版本的下载信息');
     return;
   }
-  await downloadRelease(release);
+  await downloadRelease(release, target);
 }
 
 
@@ -195,10 +195,8 @@ const frpsExePath = computed(() => state.frpsState.exePath ?? frpsActiveEntry.va
 const updateRelease = computed(() => state.update?.latest ?? null);
 const showUpdate = computed(() => !!state.update?.hasUpdate && !!updateRelease.value);
 
-const DEFAULT_DOWNLOAD_PROXY = 'https://gh.ifeng369.top/';
-
 function commitProxy() {
-  const value = proxyText.value.trim() || DEFAULT_DOWNLOAD_PROXY;
+  const value = proxyText.value.trim();
   proxyText.value = value;
   if (value === state.settings.downloadProxy) return;
   void updateSettings({ downloadProxy: value });
@@ -247,7 +245,7 @@ function toggleAutoStart(value: boolean) {
 }
 
 async function handleDownload(release: FrpcRelease) {
-  await downloadRelease(release);
+  await downloadRelease(release, state.mode === 'frps' ? 'frps' : 'frpc');
 }
 
 function openDataDir() {
@@ -520,7 +518,7 @@ onMounted(() => {
       <div class="setting-row column">
         <div class="setting-text">
           <div class="setting-title">下载加速前缀</div>
-          <div class="setting-desc">frpc 版本列表与下载、FrpUI 客户端更新都会使用该前缀</div>
+          <div class="setting-desc">frpc 版本列表与下载、FrpUI 客户端更新都会使用该前缀，留空时使用 GitHub 直连</div>
         </div>
         <div class="proxy-input">
           <t-input

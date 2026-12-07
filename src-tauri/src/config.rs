@@ -1,4 +1,4 @@
-use crate::models::{AppConfig, DEFAULT_DOWNLOAD_PROXY};
+use crate::models::AppConfig;
 use crate::paths::AppPaths;
 use std::fs;
 use std::io::Write;
@@ -123,9 +123,6 @@ pub fn normalize(cfg: &mut AppConfig) {
     }
 
     cfg.settings.download_proxy = cfg.settings.download_proxy.trim().to_string();
-    if cfg.settings.download_proxy.is_empty() {
-        cfg.settings.download_proxy = DEFAULT_DOWNLOAD_PROXY.to_string();
-    }
     if cfg.settings.auto_start_frpc != cfg.settings.auto_start_frps {
         let enabled = cfg.settings.auto_start_frpc || cfg.settings.auto_start_frps;
         cfg.settings.auto_start_frpc = enabled;

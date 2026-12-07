@@ -7,7 +7,7 @@ import {
   MailIcon,
   SettingIcon
 } from 'tdesign-icons-vue-next';
-import { api } from '@/api/bridge';
+import { api, isHttpMode } from '@/api/bridge';
 import {
   checkAppUpdate,
   downloadAppUpdate,
@@ -115,24 +115,27 @@ function installUpdate() {
         </div>
       </div>
       <div class="update-actions">
-        <t-progress
-          v-if="state.appUpdateProgress && state.appUpdateProgress.phase === 'downloading'"
-          class="update-progress"
-          theme="line"
-          :percentage="state.appUpdateProgress.percent"
-        />
-        <t-button
-          v-if="!state.appUpdatePath"
-          theme="primary"
-          size="small"
-          :loading="state.appUpdateProgress?.phase === 'downloading'"
-          @click="downloadUpdate"
-        >
-          下载更新
-        </t-button>
-        <t-button v-else theme="primary" size="small" @click="installUpdate">
-          重启并安装
-        </t-button>
+        <div v-if="isHttpMode" class="nas-update-tip">请通过飞牛应用中心升级 FrpUI</div>
+        <template v-else>
+          <t-progress
+            v-if="state.appUpdateProgress && state.appUpdateProgress.phase === 'downloading'"
+            class="update-progress"
+            theme="line"
+            :percentage="state.appUpdateProgress.percent"
+          />
+          <t-button
+            v-if="!state.appUpdatePath"
+            theme="primary"
+            size="small"
+            :loading="state.appUpdateProgress?.phase === 'downloading'"
+            @click="downloadUpdate"
+          >
+            下载更新
+          </t-button>
+          <t-button v-else theme="primary" size="small" @click="installUpdate">
+            重启并安装
+          </t-button>
+        </template>
       </div>
     </div>
 
@@ -244,6 +247,12 @@ function installUpdate() {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.nas-update-tip {
+  color: #5b6473;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .update-progress {

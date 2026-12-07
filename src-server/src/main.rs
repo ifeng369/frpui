@@ -6,6 +6,8 @@ mod paths;
 mod config;
 #[path = "../../src-tauri/src/release.rs"]
 mod release;
+#[path = "../../src-tauri/src/self_update.rs"]
+mod self_update;
 #[path = "../../src-tauri/src/frpc.rs"]
 mod frpc;
 #[path = "../../src-tauri/src/frps.rs"]

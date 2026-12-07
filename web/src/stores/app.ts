@@ -91,6 +91,7 @@ export const state = reactive({
   logOpen: false,
   logTarget: 'frpc' as 'frpc' | 'frps',
   downloads: {} as Record<string, DownloadProgress>,
+  downloadTargets: {} as Record<string, 'frpc' | 'frps'>,
   busy: { start: false, stop: false, restart: false, save: false },
   appUpdate: null as AppUpdateResult | null,
   appUpdateChecking: false,
@@ -450,6 +451,7 @@ async function ensureFrpcInstalled() {
     content: `未安装 frpc，正在自动下载 v${latest.version}…`,
     duration: 4000
   });
+  state.downloadTargets[latest.version] = 'frpc';
   state.downloads[latest.version] = {
     version: latest.version,
     phase: 'downloading',
@@ -466,6 +468,7 @@ async function ensureFrpcInstalled() {
   } finally {
     window.setTimeout(() => {
       delete state.downloads[latest.version];
+      delete state.downloadTargets[latest.version];
     }, 1200);
   }
 }
@@ -631,9 +634,10 @@ export async function installAppUpdate() {
   }
 }
 
-export async function downloadRelease(release: FrpcRelease) {
+export async function downloadRelease(release: FrpcRelease, target: 'frpc' | 'frps' = 'frpc') {
   if (state.downloads[release.version]?.phase === 'downloading') return;
 
+  state.downloadTargets[release.version] = target;
   state.downloads[release.version] = {
     version: release.version,
     phase: 'downloading',
@@ -654,6 +658,7 @@ export async function downloadRelease(release: FrpcRelease) {
   } finally {
     window.setTimeout(() => {
       delete state.downloads[release.version];
+      delete state.downloadTargets[release.version];
     }, 1500);
   }
 }

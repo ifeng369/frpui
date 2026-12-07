@@ -1,4 +1,4 @@
-use crate::events::emit_event;
+use crate::events::{emit_event, AppHandle};
 use crate::frpc::{compare_versions, normalize_version};
 use crate::models::{AppUpdateAsset, AppUpdateProgress, AppUpdateRelease, AppUpdateResult};
 use crate::paths::AppPaths;
@@ -12,7 +12,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::AppHandle;
 use tokio::io::AsyncWriteExt;
 
 pub const APP_REPO: &str = "ifeng369/frpui";
