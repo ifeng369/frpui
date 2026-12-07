@@ -24,14 +24,14 @@
       "maintainer": "ifeng369",
       "maintainer_url": "https://github.com/ifeng369",
       "releases": {
-        "1.0.28": {
-          "updated_at": "2026-12-07T05:55:25.570Z",
-          "changelog": "ci: update artifact actions to v5",
+        "1.0.29": {
+          "updated_at": "2026-12-07T05:58:21.893Z",
+          "changelog": "fix: show frps client address and support NAS clipboard",
           "packages": {
             "x86": {
-              "download_url": "https://github.com/ifeng369/frpui/releases/download/v1.0.28/FrpUI-nas-1.0.28-amd64.fpk",
-              "sha256": "739560d588c8436ebae131922e9dcdb863d07d91832e5d44d4cadcdb12061ade",
-              "size": 18096559
+              "download_url": "https://github.com/ifeng369/frpui/releases/download/v1.0.29/FrpUI-nas-1.0.29-amd64.fpk",
+              "sha256": "f518f29aa63cdd8019b6785e8c2db61a973d54d8ec5043ea3971c55ec135037f",
+              "size": 18096347
             }
           }
         }
