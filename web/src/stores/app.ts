@@ -334,7 +334,6 @@ export async function updateModes(frpc: boolean, frps: boolean) {
     state.defaultView = result.defaultView;
     if (!frps && state.mode === 'frps') state.mode = 'frpc';
     if (!frpc && state.mode === 'frpc') state.mode = 'frps';
-    MessagePlugin.success('运行模式已更新');
     return true;
   } catch (error) {
     MessagePlugin.error(errorMessage(error));

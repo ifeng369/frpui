@@ -1,4 +1,4 @@
-name: Release Windows
+name: Release
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  windows:
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -62,7 +62,7 @@ jobs:
       - name: Build Tauri app
         run: '& .\web\node_modules\.bin\tauri.cmd build'
 
-      - name: Package release files
+      - name: Package Windows release files
         shell: pwsh
         run: |
           $version = '${{ steps.meta.outputs.version }}'
@@ -91,20 +91,103 @@ jobs:
           }
           $json = $latest | ConvertTo-Json -Depth 8
           [IO.File]::WriteAllText((Join-Path $PWD 'latest.json'), $json, (New-Object Text.UTF8Encoding($false)))
-          "$hash  FrpUI.exe" | Set-Content 'SHA256SUMS.txt' -Encoding utf8NoBOM
-          Get-ChildItem FrpUI.exe,latest.json,SHA256SUMS.txt | Select-Object Name,Length
+          Get-ChildItem FrpUI.exe,latest.json,release-notes.md | Select-Object Name,Length
+
+      - name: Upload Windows release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: |
+            FrpUI.exe
+            latest.json
+            release-notes.md
+          if-no-files-found: error
+
+  nas:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-server -> target
+          cache-on-failure: true
+
+      - name: Resolve version
+        id: meta
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building FrpUI NAS $VERSION"
+
+      - name: Build FPK
+        shell: bash
+        env:
+          FRPUI_VERSION: ${{ steps.meta.outputs.version }}
+          FRP_ARCH: amd64
+        run: bash nas/build-fpk.sh
+
+      - name: Package FPK asset
+        shell: bash
+        run: |
+          FPK=$(find nas/build/frpui -maxdepth 1 -name '*.fpk' | head -n 1)
+          test -n "$FPK"
+          cp "$FPK" "FrpUI-nas-${{ steps.meta.outputs.version }}-amd64.fpk"
+          ls -lh "FrpUI-nas-${{ steps.meta.outputs.version }}-amd64.fpk"
+
+      - name: Upload NAS release file
+        uses: actions/upload-artifact@v4
+        with:
+          name: nas-release
+          path: FrpUI-nas-${{ steps.meta.outputs.version }}-amd64.fpk
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, nas]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download Windows release files
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: release
+
+      - name: Download NAS release file
+        uses: actions/download-artifact@v4
+        with:
+          name: nas-release
+          path: release
 
       - name: Publish release
-        shell: pwsh
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = '${{ steps.meta.outputs.tag }}'
-          $repo = $env:GITHUB_REPOSITORY
-          gh release view $tag --repo $repo 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag FrpUI.exe latest.json SHA256SUMS.txt --repo $repo --clobber
-          } else {
-            gh release create $tag FrpUI.exe latest.json SHA256SUMS.txt --repo $repo --verify-tag --title "FrpUI $tag" --notes-file release-notes.md
-          }
-          if ($LASTEXITCODE -ne 0) { throw "failed to publish $tag" }
+          set -euo pipefail
+          TAG="${{ github.ref_name }}"
+          VERSION="${TAG#v}"
+          FPK="FrpUI-nas-${VERSION}-amd64.fpk"
+          cd release
+          test -f FrpUI.exe
+          test -f latest.json
+          test -f release-notes.md
+          test -f "$FPK"
+          sha256sum FrpUI.exe "$FPK" latest.json > SHA256SUMS.txt
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" FrpUI.exe "$FPK" latest.json SHA256SUMS.txt --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$TAG" FrpUI.exe "$FPK" latest.json SHA256SUMS.txt --repo "${{ github.repository }}" --verify-tag --title "FrpUI $TAG" --notes-file release-notes.md
+          fi

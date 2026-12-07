@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ChevronRightIcon, CloseIcon, MinusIcon, NotificationIcon } from 'tdesign-icons-vue-next';
-import { api } from '@/api/bridge';
+import { api, isHttpMode } from '@/api/bridge';
 
 function minimize() {
   void api.windowMinimize();
@@ -19,7 +19,7 @@ function close() {
       <ChevronRightIcon class="chev" />
     </div>
 
-    <div class="window-controls" @mousedown.stop @dblclick.stop>
+    <div v-if="!isHttpMode" class="window-controls" @mousedown.stop @dblclick.stop>
       <button class="win-btn" title="最小化" type="button" @click="minimize">
         <MinusIcon />
       </button>
