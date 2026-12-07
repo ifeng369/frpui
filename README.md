@@ -54,6 +54,8 @@ https://raw.githubusercontent.com/ifeng369/frpui/main/fnpack.json
 
 只有在对应 GitHub Release 已上传 `FrpUI-nas-<version>-amd64.fpk` 后，源中的应用才能安装。推送 `v*` 标签时 `NAS FPK` 工作流会构建 FPK 并附加到同版本 Release。
 
+发布完成后，`release.yml` 会自动把当前版本、FPK 下载地址、大小和 SHA-256 写入仓库根目录的 `fnpack.json` 并提交回 `main`，无需手动改版本。
+
 ## 数据目录
 
 配置、frpc 版本、日志与下载缓存统一保存在：

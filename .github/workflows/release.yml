@@ -159,6 +159,16 @@ jobs:
     needs: [windows, nas]
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout main
+        uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
       - name: Download Windows release files
         uses: actions/download-artifact@v4
         with:
@@ -191,3 +201,33 @@ jobs:
           else
             gh release create "$TAG" FrpUI.exe "$FPK" latest.json SHA256SUMS.txt --repo "${{ github.repository }}" --verify-tag --title "FrpUI $TAG" --notes-file release-notes.md
           fi
+
+      - name: Update FnDepot source
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git reset --hard origin/main
+          node .github/scripts/update-fnpack.mjs "$VERSION" "$TAG" "$REPO" "release/FrpUI-nas-${VERSION}-amd64.fpk" "release/release-notes.md"
+          git add fnpack.json
+          if git diff --cached --quiet; then
+            echo "fnpack.json already up to date"
+            exit 0
+          fi
+          git commit -m "chore: update fnpack.json for $TAG [skip ci]"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "Push failed, retry $attempt/3"
+            git pull --rebase origin main
+            sleep 5
+          done
+          echo "Failed to push fnpack.json update"
+          exit 1
