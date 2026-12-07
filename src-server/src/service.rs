@@ -690,7 +690,7 @@ fn install_fpk(path: &std::path::Path) -> Result<(), String> {
     }
     #[cfg(unix)]
     {
-        use std::process::Command;
+        use std::process::{Command, Stdio};
         let candidates = [
             "/usr/bin/appcenter-cli",
             "/usr/local/bin/appcenter-cli",
@@ -703,26 +703,23 @@ fn install_fpk(path: &std::path::Path) -> Result<(), String> {
             .copied()
             .unwrap_or("appcenter-cli");
 
-        let mut errors = Vec::new();
-        for subcommand in ["install-local", "install-fpk"] {
-            let output = Command::new(cli)
-                .arg(subcommand)
-                .arg(path)
-                .output()
-                .map_err(|e| format!("启动安装程序失败：{e}"))?;
-            if output.status.success() {
-                return Ok(());
-            }
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            let detail = if !stderr.is_empty() { stderr } else { stdout };
-            errors.push(format!(
-                "{subcommand} 退出码 {:?}：{}",
-                output.status.code(),
-                if detail.is_empty() { "无输出" } else { &detail }
-            ));
+        let output = Command::new(cli)
+            .arg("install-fpk")
+            .arg(path)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("启动 appcenter-cli 失败：{e}"))?;
+        if output.status.success() {
+            return Ok(());
         }
-        Err(format!("安装失败：{}", errors.join("；")))
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let detail = if !stderr.is_empty() { stderr } else { stdout };
+        Err(format!(
+            "安装失败，appcenter-cli 退出码 {:?}：{}",
+            output.status.code(),
+            if detail.is_empty() { "无输出" } else { &detail }
+        ))
     }
     #[cfg(not(unix))]
     {

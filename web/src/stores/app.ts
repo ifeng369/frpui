@@ -639,6 +639,9 @@ export async function installAppUpdate() {
   });
   try {
     await api.installAppUpdate(state.appUpdatePath);
+    if (isHttpMode) {
+      window.setTimeout(() => window.location.reload(), 2500);
+    }
   } catch (error) {
     MessagePlugin.error({ content: `安装更新失败：${errorMessage(error)}`, duration: 6000 });
   } finally {
