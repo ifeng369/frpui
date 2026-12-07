@@ -1059,8 +1059,8 @@ onMounted(() => {
 }
 
 .proxy-save {
-  padding-left: 22px;
-  padding-right: 22px;
+  padding-left: 17px;
+  padding-right: 17px;
 }
 
 .download-desc {
