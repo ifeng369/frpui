@@ -84,6 +84,8 @@ async function showUpdateLog() {
     const result = await api.appUpdateLog();
     DialogPlugin.alert({
       header: '更新日志',
+      width: '780px',
+      placement: 'center',
       body: () =>
         h(
           'div',
@@ -439,7 +441,9 @@ async function showUpdateLog() {
 }
 
 .update-log-wrap {
+  width: 100%;
   max-width: 860px;
+  overflow: hidden;
 }
 
 .update-log-path {
@@ -450,7 +454,9 @@ async function showUpdateLog() {
 }
 
 .update-log {
-  max-height: 420px;
+  max-height: 55vh;
+  max-width: 100%;
+  box-sizing: border-box;
   overflow: auto;
   margin: 0;
   padding: 12px;
@@ -460,6 +466,8 @@ async function showUpdateLog() {
   font-size: 12px;
   line-height: 1.65;
   white-space: pre-wrap;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  tab-size: 4;
 }
 </style>
