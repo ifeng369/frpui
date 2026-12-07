@@ -858,6 +858,11 @@ fn merge_dashboard(
             entry.speed_in = (((today_in - prev_in).max(0)) as f64 / elapsed) as i64;
             entry.speed_out = (((today_out - prev_out).max(0)) as f64 / elapsed) as i64;
         }
+        entry.client_id = item
+            .get("clientID")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         entry.client_addr = item
             .get("clientAddr")
             .and_then(Value::as_str)
@@ -973,6 +978,23 @@ fn spawn_dashboard(
             }
             let elapsed = last.elapsed().as_secs_f64();
             last = Instant::now();
+            let client_map: std::collections::HashMap<String, String> =
+                http_get_local(port, "/api/clients", &user, &pass)
+                    .and_then(|value| value.as_array().cloned())
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| {
+                                let id = item.get("clientID").and_then(Value::as_str)?;
+                                let ip = item.get("clientIP").and_then(Value::as_str)?;
+                                if id.is_empty() || ip.is_empty() {
+                                    return None;
+                                }
+                                Some((id.to_string(), ip.to_string()))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
             let mut merged = false;
             if let Ok(mut store) = channels.lock() {
                 for proxy_type in types {
@@ -992,6 +1014,13 @@ fn spawn_dashboard(
                     }
                 }
                 if merged {
+                    for channel in &mut store.channels {
+                        if channel.client_addr.is_empty() {
+                            if let Some(ip) = client_map.get(&channel.client_id) {
+                                channel.client_addr = ip.clone();
+                            }
+                        }
+                    }
                     crate::frps::save_channels(&crate::paths::AppPaths::new(), &store);
                     let _ = emit_event(
                         &app,

@@ -421,6 +421,8 @@ pub struct FrpsChannel {
     pub local_addr: String,
     pub remote_addr: String,
     pub client_addr: String,
+    #[serde(default, skip_serializing)]
+    pub client_id: String,
     pub status: String,
     pub online: bool,
     pub disabled: bool,
@@ -449,6 +451,7 @@ impl Default for FrpsChannel {
             local_addr: String::new(),
             remote_addr: String::new(),
             client_addr: String::new(),
+            client_id: String::new(),
             status: "offline".into(),
             online: false,
             disabled: false,
