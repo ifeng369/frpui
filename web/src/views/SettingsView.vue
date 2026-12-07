@@ -523,7 +523,7 @@ onMounted(() => {
             @blur="commitProxy"
             @enter="commitProxy"
           />
-          <t-button variant="outline" size="small" @click="commitProxy">保存</t-button>
+          <t-button class="proxy-save" variant="outline" size="small" @click="commitProxy">保存</t-button>
         </div>
         <div class="setting-desc download-desc">frpc 版本、FrpUI 客户端和 NAS FPK 下载使用该加速方式；前缀模式留空时使用 GitHub 直连</div>
       </div>
@@ -1056,6 +1056,11 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   max-width: 410px;
+}
+
+.proxy-save {
+  padding-left: 22px;
+  padding-right: 22px;
 }
 
 .download-desc {
