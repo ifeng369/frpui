@@ -15,7 +15,6 @@ import {
   checkUpdate,
   copyText,
   downloadRelease,
-  importLocalFrpc,
   loadReleases,
   restartFrpc,
   restartFrps,
@@ -27,11 +26,16 @@ import {
   updateSettings,
   updateModes
 } from '@/stores/app';
-import { api, isHttpMode } from '@/api/bridge';
+import { api } from '@/api/bridge';
 import { compareVersions, errorMessage, shortPath } from '@/utils/format';
 import type { FrpcRelease, InstalledVersion } from '@/types';
 
 const proxyText = ref(state.settings.downloadProxy);
+const proxyMode = ref<'prefix' | 'proxy'>(state.settings.downloadMode);
+const proxyModeOptions = [
+  { label: '前缀加速', value: 'prefix' },
+  { label: '代理加速', value: 'proxy' }
+];
 
 const frpcSelected = ref(state.activeVersion ?? '');
 const frpsSelected = ref(state.activeFrpsVersion ?? '');
@@ -156,28 +160,7 @@ async function activateFrpsVersion(version: string) {
   }
 }
 
-async function importFrps() {
-  try {
-    const uploaded = await api.uploadImport('frps');
-    if (uploaded) {
-      state.installedFrps = uploaded.installed;
-      state.activeFrpsVersion = uploaded.activeVersion;
-      MessagePlugin.success(`frps v${uploaded.version} 已导入`);
-      return;
-    }
-    if (isHttpMode) return;
-
-    const result = await api.frpsImport();
-    if (!result.cancelled) {
-      const versions = await api.frpsVersions();
-      state.installedFrps = versions.installed;
-      state.activeFrpsVersion = versions.activeVersion;
-      MessagePlugin.success(`frps v${result.version} 已导入`);
-    }
-  } catch (error) {
-    MessagePlugin.error(errorMessage(error));
-  }
-}watch(
+watch(
   () => state.settings.downloadProxy,
   (value) => {
     if (value !== proxyText.value) proxyText.value = value;
@@ -200,6 +183,13 @@ function commitProxy() {
   proxyText.value = value;
   if (value === state.settings.downloadProxy) return;
   void updateSettings({ downloadProxy: value });
+}
+
+function commitProxyMode(value: any) {
+  const mode = value === 'proxy' ? 'proxy' : 'prefix';
+  proxyMode.value = mode;
+  if (mode === state.settings.downloadMode) return;
+  void updateSettings({ downloadMode: mode });
 }
 
 function changeMode(key: 'frpc' | 'frps', value: boolean) {
@@ -335,6 +325,38 @@ onMounted(() => {
               <template v-if="!selectedDownloading('frpc')" #icon><CloudDownloadIcon /></template>
               {{ coreActionLabel('frpc') }}
             </t-button>
+            <t-button
+              v-if="!state.frpc.running"
+              theme="primary"
+              size="small"
+              :loading="state.busy.start"
+              :disabled="!currentVersion"
+              @click="startFrpc"
+            >
+              <template #icon><PlayCircleIcon /></template>
+              启动
+            </t-button>
+            <template v-else>
+              <t-button
+                theme="danger"
+                variant="outline"
+                size="small"
+                :loading="state.busy.stop"
+                @click="stopFrpc"
+              >
+                <template #icon><StopCircleIcon /></template>
+                停止
+              </t-button>
+              <t-button
+                variant="outline"
+                size="small"
+                :loading="state.busy.restart"
+                @click="restartFrpc"
+              >
+                <template #icon><RollbackIcon /></template>
+                重启
+              </t-button>
+            </template>
           </div>
           <div class="core-status">
             <span class="status-dot" :class="{ on: state.frpc.running }"></span>
@@ -342,49 +364,15 @@ onMounted(() => {
             <span v-if="state.frpc.running && state.frpc.pid" class="core-meta">PID {{ state.frpc.pid }}</span>
             <span v-if="state.frpc.version" class="core-meta">v{{ state.frpc.version }}</span>
           </div>
-          <div class="core-path" :title="exePath">{{ exePath || '尚未选择 frpc 可执行文件' }}</div>
+          <div class="core-path" :title="exePath">
+            <span class="core-path-text">{{ exePath || '尚未选择 frpc 可执行文件' }}</span>
+            <button v-if="exePath" class="copy-btn" type="button" title="复制路径" @click="copyText(exePath, '路径已复制')">
+              <CopyIcon />
+            </button>
+          </div>
         </div>
       </div>
 
-      <div class="core-actions">
-        <t-button
-          v-if="!state.frpc.running"
-          theme="primary"
-          size="small"
-          :loading="state.busy.start"
-          :disabled="!currentVersion"
-          @click="startFrpc"
-        >
-          <template #icon><PlayCircleIcon /></template>
-          启动
-        </t-button>
-        <t-button
-          v-else
-          theme="danger"
-          variant="outline"
-          size="small"
-          :loading="state.busy.stop"
-          @click="stopFrpc"
-        >
-          <template #icon><StopCircleIcon /></template>
-          停止
-        </t-button>
-        <t-button
-          variant="outline"
-          size="small"
-          :loading="state.busy.restart"
-          :disabled="!state.frpc.running"
-          @click="restartFrpc"
-        >
-          <template #icon><RollbackIcon /></template>
-          重启
-        </t-button>
-        <t-button variant="outline" size="small" @click="copyText(exePath, '路径已复制')">
-          <template #icon><CopyIcon /></template>
-          复制路径
-        </t-button>
-        <t-button variant="outline" size="small" @click="importLocalFrpc">导入本地 frpc</t-button>
-      </div>
     </div>
 
     <div v-if="state.enabledModes.frps" class="card frps-core-card">
@@ -413,6 +401,38 @@ onMounted(() => {
               <template v-if="!selectedDownloading('frps')" #icon><CloudDownloadIcon /></template>
               {{ coreActionLabel('frps') }}
             </t-button>
+            <t-button
+              v-if="!state.frpsState.running"
+              theme="primary"
+              size="small"
+              :loading="state.busy.start"
+              :disabled="!state.activeFrpsVersion && !frpsSelected"
+              @click="startFrps"
+            >
+              <template #icon><PlayCircleIcon /></template>
+              启动
+            </t-button>
+            <template v-else>
+              <t-button
+                theme="danger"
+                variant="outline"
+                size="small"
+                :loading="state.busy.stop"
+                @click="stopFrps"
+              >
+                <template #icon><StopCircleIcon /></template>
+                停止
+              </t-button>
+              <t-button
+                variant="outline"
+                size="small"
+                :loading="state.busy.restart"
+                @click="restartFrps"
+              >
+                <template #icon><RollbackIcon /></template>
+                重启
+              </t-button>
+            </template>
           </div>
           <div class="core-status">
             <span class="status-dot" :class="{ on: state.frpsState.running }"></span>
@@ -422,47 +442,13 @@ onMounted(() => {
               v{{ state.frpsState.version || state.activeFrpsVersion }}
             </span>
           </div>
-          <div class="core-path" :title="frpsExePath">{{ frpsExePath || '尚未选择 frps 可执行文件' }}</div>
+          <div class="core-path" :title="frpsExePath">
+            <span class="core-path-text">{{ frpsExePath || '尚未选择 frps 可执行文件' }}</span>
+            <button v-if="frpsExePath" class="copy-btn" type="button" title="复制路径" @click="copyText(frpsExePath, '路径已复制')">
+              <CopyIcon />
+            </button>
+          </div>
         </div>
-      </div>
-      <div class="core-actions">
-        <t-button
-          v-if="!state.frpsState.running"
-          theme="primary"
-          size="small"
-          :loading="state.busy.start"
-          :disabled="!state.activeFrpsVersion && !frpsSelected"
-          @click="startFrps"
-        >
-          <template #icon><PlayCircleIcon /></template>
-          启动
-        </t-button>
-        <t-button
-          v-else
-          theme="danger"
-          variant="outline"
-          size="small"
-          :loading="state.busy.stop"
-          @click="stopFrps"
-        >
-          <template #icon><StopCircleIcon /></template>
-          停止
-        </t-button>
-        <t-button
-          variant="outline"
-          size="small"
-          :loading="state.busy.restart"
-          :disabled="!state.frpsState.running"
-          @click="restartFrps"
-        >
-          <template #icon><RollbackIcon /></template>
-          重启
-        </t-button>
-        <t-button variant="outline" size="small" @click="copyText(frpsExePath, '路径已复制')">
-          <template #icon><CopyIcon /></template>
-          复制路径
-        </t-button>
-        <t-button variant="outline" size="small" @click="importFrps">导入本地 frps</t-button>
       </div>
     </div>
 
@@ -517,13 +503,20 @@ onMounted(() => {
 
       <div class="setting-row column">
         <div class="setting-text">
-          <div class="setting-title">下载加速前缀</div>
-          <div class="setting-desc">frpc 版本列表与下载、FrpUI 客户端更新都会使用该前缀，留空时使用 GitHub 直连</div>
+          <div class="setting-title">下载加速</div>
+          <div class="setting-desc">frpc 版本、FrpUI 客户端和 NAS FPK 下载使用该加速方式；前缀模式留空时使用 GitHub 直连</div>
         </div>
         <div class="proxy-input">
+          <t-select
+            v-model="proxyMode"
+            class="proxy-select"
+            size="small"
+            :options="proxyModeOptions"
+            @change="commitProxyMode"
+          />
           <t-input
             v-model="proxyText"
-            placeholder="https://gh.ifeng369.top/"
+            :placeholder="proxyMode === 'proxy' ? 'http://127.0.0.1:7890' : 'https://gh.ifeng369.top/'"
             clearable
             @blur="commitProxy"
             @enter="commitProxy"
@@ -723,13 +716,43 @@ onMounted(() => {
 }
 
 .core-path {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   max-width: 420px;
   margin-top: 4px;
-  overflow: hidden;
   color: #9aa3b2;
   font-size: 11.5px;
+}
+
+.core-path-text {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #2f54eb;
+  cursor: pointer;
+}
+
+.copy-btn:hover {
+  color: #1d39c4;
+}
+
+.copy-btn svg {
+  width: 14px;
+  height: 14px;
 }
 
 .core-actions {
@@ -1025,6 +1048,11 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   max-width: 560px;
+}
+
+.proxy-select {
+  width: 104px;
+  flex: none;
 }
 
 .path-list {

@@ -123,6 +123,9 @@ pub fn normalize(cfg: &mut AppConfig) {
     }
 
     cfg.settings.download_proxy = cfg.settings.download_proxy.trim().to_string();
+    if cfg.settings.download_mode != "proxy" {
+        cfg.settings.download_mode = "prefix".into();
+    }
     if cfg.settings.auto_start_frpc != cfg.settings.auto_start_frps {
         let enabled = cfg.settings.auto_start_frpc || cfg.settings.auto_start_frps;
         cfg.settings.auto_start_frpc = enabled;

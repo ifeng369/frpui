@@ -429,8 +429,10 @@ async fn rpc(
             let cfg = state.config();
             let result = self_update::check(
                 &state.client,
-                &cfg.settings.download_proxy,
+                cfg.settings.download_mirror(),
                 env!("CARGO_PKG_VERSION"),
+                &cfg.settings.download_mode,
+                &cfg.settings.download_proxy,
             )
             .await?;
             Ok(serde_json::to_value(result).unwrap_or(Value::Null))
@@ -454,6 +456,8 @@ async fn rpc(
                 &state.paths,
                 &state.client,
                 &asset,
+                cfg.settings.download_mirror(),
+                &cfg.settings.download_mode,
                 &cfg.settings.download_proxy,
             )
             .await?;
@@ -737,7 +741,7 @@ async fn rpc(
                 &state.client,
                 &state.paths,
                 force,
-                &cfg.settings.download_proxy,
+                &cfg.settings.download_mirror(),
             )
             .await?;
             let latest = releases
@@ -760,7 +764,7 @@ async fn rpc(
                 &state.client,
                 &state.paths,
                 force,
-                &cfg.settings.download_proxy,
+                &cfg.settings.download_mirror(),
             )
             .await?;
             let latest = releases
@@ -819,6 +823,8 @@ async fn rpc(
                 &version,
                 &download.url,
                 download.size,
+                cfg.settings.download_mirror(),
+                &cfg.settings.download_mode,
                 &cfg.settings.download_proxy,
                 token,
             )

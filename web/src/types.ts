@@ -32,6 +32,7 @@ export interface AppSettings {
   autoStartFrps: boolean;
   autoStartApp: boolean;
   downloadProxy: string;
+  downloadMode: 'prefix' | 'proxy';
 }
 
 export interface EnabledModes {

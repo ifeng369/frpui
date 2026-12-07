@@ -41,7 +41,8 @@ export const state = reactive({
     autoStartFrpc: false,
     autoStartFrps: false,
     autoStartApp: false,
-    downloadProxy: 'https://gh.ifeng369.top/'
+    downloadProxy: 'https://gh.ifeng369.top/',
+    downloadMode: 'prefix'
   } as AppSettings,
   installed: [] as InstalledVersion[],
   activeVersion: null as string | null,
@@ -596,10 +597,12 @@ export async function downloadAppUpdate() {
     state.appUpdatePath = result.path;
     const dialog = DialogPlugin.confirm({
       header: '安装更新',
-      body: `FrpUI v${release.version} 已下载完成，重启后自动完成安装。是否立即重启？`,
+      body: isHttpMode
+        ? `FrpUI v${release.version} 安装包已下载完成，是否立即安装？安装期间页面可能短暂断开。`
+        : `FrpUI v${release.version} 已下载完成，重启后自动完成安装。是否立即重启？`,
       theme: 'info',
       placement: 'center',
-      confirmBtn: '立即重启',
+      confirmBtn: isHttpMode ? '立即安装' : '立即重启',
       cancelBtn: '稍后',
       onConfirm: () => {
         dialog.destroy();
@@ -628,7 +631,10 @@ export async function installAppUpdate() {
   }
   try {
     await api.installAppUpdate(state.appUpdatePath);
-    MessagePlugin.info({ content: '正在重启并安装更新…', duration: 3000 });
+    MessagePlugin.info({
+      content: isHttpMode ? '正在安装更新，页面可能短暂断开…' : '正在重启并安装更新…',
+      duration: 3000
+    });
   } catch (error) {
     MessagePlugin.error({ content: `安装更新失败：${errorMessage(error)}`, duration: 6000 });
   }

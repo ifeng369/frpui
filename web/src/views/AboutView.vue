@@ -115,27 +115,24 @@ function installUpdate() {
         </div>
       </div>
       <div class="update-actions">
-        <div v-if="isHttpMode" class="nas-update-tip">请通过飞牛应用中心升级 FrpUI</div>
-        <template v-else>
-          <t-progress
-            v-if="state.appUpdateProgress && state.appUpdateProgress.phase === 'downloading'"
-            class="update-progress"
-            theme="line"
-            :percentage="state.appUpdateProgress.percent"
-          />
-          <t-button
-            v-if="!state.appUpdatePath"
-            theme="primary"
-            size="small"
-            :loading="state.appUpdateProgress?.phase === 'downloading'"
-            @click="downloadUpdate"
-          >
-            下载更新
-          </t-button>
-          <t-button v-else theme="primary" size="small" @click="installUpdate">
-            重启并安装
-          </t-button>
-        </template>
+        <t-progress
+          v-if="state.appUpdateProgress && state.appUpdateProgress.phase === 'downloading'"
+          class="update-progress"
+          theme="line"
+          :percentage="state.appUpdateProgress.percent"
+        />
+        <t-button
+          v-if="!state.appUpdatePath"
+          theme="primary"
+          size="small"
+          :loading="state.appUpdateProgress?.phase === 'downloading'"
+          @click="downloadUpdate"
+        >
+          下载更新
+        </t-button>
+        <t-button v-else theme="primary" size="small" @click="installUpdate">
+          {{ isHttpMode ? '立即安装' : '重启并安装' }}
+        </t-button>
       </div>
     </div>
 

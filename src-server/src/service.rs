@@ -3,7 +3,7 @@ use crate::events::{emit_event, AppHandle};
 use crate::frpc::FrpcManager;
 use crate::frps::{self, FrpsManager};
 use crate::models::{
-    AppConfig, ChannelStore, EnabledModes, FrpcState, ProxyConfig, SaveConfigPayload,
+    AppConfig, AppUpdateAsset, ChannelStore, EnabledModes, FrpcState, ProxyConfig, SaveConfigPayload,
 };
 use crate::paths::AppPaths;
 use crate::release;
@@ -449,7 +449,7 @@ impl Service {
             "frpc.releases" => {
                 let force = bool_param(&params, "force", false);
                 let cfg = self.config();
-                let (releases, cached, fetched_at) = release::get_releases(&self.client, &self.paths, force, &cfg.settings.download_proxy).await?;
+                let (releases, cached, fetched_at) = release::get_releases(&self.client, &self.paths, force, cfg.settings.download_mirror()).await?;
                 let latest = releases.iter().find(|r| !r.prerelease).cloned().or_else(|| releases.first().cloned());
                 Ok(json!({ "releases": releases, "cached": cached, "fetchedAt": fetched_at, "latest": latest }))
             }
@@ -457,7 +457,7 @@ impl Service {
                 let force = bool_param(&params, "force", true);
                 let target = str_param(&params, "target").unwrap_or_else(|| "frpc".into());
                 let cfg = self.config();
-                let (releases, cached, fetched_at) = release::get_releases(&self.client, &self.paths, force, &cfg.settings.download_proxy).await?;
+                let (releases, cached, fetched_at) = release::get_releases(&self.client, &self.paths, force, cfg.settings.download_mirror()).await?;
                 let latest = releases.iter().find(|r| !r.prerelease).cloned().or_else(|| releases.first().cloned());
                 let current = if target == "frps" {
                     self.frps.lock().ok().and_then(|g| g.active_version(cfg.active_frps_version.as_deref()))
@@ -498,7 +498,7 @@ impl Service {
                     version: version.clone(),
                 };
                 let cfg = self.config();
-                let result = release::download_and_install(&app, &self.paths, &self.client, &version, &url, size, &cfg.settings.download_proxy, token).await;
+                let result = release::download_and_install(&app, &self.paths, &self.client, &version, &url, size, cfg.settings.download_mirror(), &cfg.settings.download_mode, &cfg.settings.download_proxy, token).await;
                 drop(_guard);
                 let installed = result?;
                 let mut cfg = self.config();
@@ -559,15 +559,58 @@ impl Service {
             })),
             "app.update.check" => {
                 let cfg = self.config();
-                let result = crate::self_update::check(
+                let mut result = crate::self_update::check(
                     &self.client,
-                    &cfg.settings.download_proxy,
+                    cfg.settings.download_mirror(),
                     &current_version(),
+                    &cfg.settings.download_mode,
+                    &cfg.settings.download_proxy,
                 )
                 .await?;
+                if let Some(release) = result.release.as_mut() {
+                    let name = format!("FrpUI-nas-{}-amd64.fpk", release.version);
+                    let url = format!(
+                        "https://github.com/{}/releases/download/{}/{}",
+                        crate::self_update::APP_REPO,
+                        release.tag,
+                        name
+                    );
+                    release.asset = Some(AppUpdateAsset {
+                        name,
+                        url,
+                        size: 0,
+                        sha256: String::new(),
+                    });
+                }
                 Ok(serde_json::to_value(result).unwrap_or(Value::Null))
             }
-            "app.update.download" | "app.update.install" => Err("NAS 版本请通过 FPK 升级".into()),
+            "app.update.download" => {
+                let version = str_param(&params, "version").ok_or_else(|| "缺少版本号".to_string())?;
+                let url = str_param(&params, "url").ok_or_else(|| "缺少下载地址".to_string())?;
+                let asset = AppUpdateAsset {
+                    name: str_param(&params, "name").unwrap_or_else(|| format!("FrpUI-nas-{version}-amd64.fpk")),
+                    url,
+                    size: params.get("size").and_then(Value::as_u64).unwrap_or(0),
+                    sha256: str_param(&params, "sha256").unwrap_or_default(),
+                };
+                let cfg = self.config();
+                let path = crate::self_update::download(
+                    &app,
+                    &self.paths,
+                    &self.client,
+                    &asset,
+                    cfg.settings.download_mirror(),
+                    &cfg.settings.download_mode,
+                    &cfg.settings.download_proxy,
+                )
+                .await?;
+                Ok(json!({ "version": version, "path": path }))
+            }
+            "app.update.install" => {
+                let path = str_param(&params, "path").ok_or_else(|| "缺少安装包路径".to_string())?;
+                install_fpk(std::path::Path::new(&path))?;
+                Ok(json!({ "ok": true, "restarting": true }))
+            }
             "window.minimize" | "window.show" | "window.close" | "window.confirmClose" | "window.cancelClose"
             | "window.startDrag" | "window.startResize" | "tray.hide" | "tray.showMain" | "tray.quit"
             | "shell.open" | "clipboard.write" => Ok(json!({ "ok": true })),
@@ -626,4 +669,33 @@ fn current_version() -> String {
         .ok()
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+}
+
+fn install_fpk(path: &std::path::Path) -> Result<(), String> {
+    if !path.exists() {
+        return Err("安装包不存在".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::process::{Command, Stdio};
+        let cli = if std::path::Path::new("/usr/bin/appcenter-cli").exists() {
+            "/usr/bin/appcenter-cli"
+        } else {
+            "appcenter-cli"
+        };
+        Command::new("setsid")
+            .arg(cli)
+            .arg("install-fpk")
+            .arg(path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("启动安装程序失败：{e}"))
+    }
+    #[cfg(not(unix))]
+    {
+        Err("NAS 安装仅支持 Linux".into())
+    }
 }

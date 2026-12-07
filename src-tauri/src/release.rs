@@ -206,6 +206,19 @@ fn trim_notes(notes: &str) -> String {
     }
 }
 
+pub fn download_client(mode: &str, proxy: &str) -> Result<Client, String> {
+    let mut builder = Client::builder().user_agent("FrpUI/1.0.0");
+    if mode == "proxy" {
+        let value = proxy.trim();
+        if value.is_empty() {
+            return Err("请填写代理地址".into());
+        }
+        let proxy = reqwest::Proxy::all(value).map_err(|e| format!("代理地址无效：{e}"))?;
+        builder = builder.proxy(proxy);
+    }
+    builder.build().map_err(|e| format!("创建下载客户端失败：{e}"))
+}
+
 pub fn build_url(url: &str, mirror: &str) -> String {
     let mirror = mirror.trim();
     if mirror.is_empty() {
@@ -238,10 +251,17 @@ pub async fn download_and_install(
     url: &str,
     size: u64,
     mirror: &str,
+    mode: &str,
+    proxy: &str,
     token: tokio_util::sync::CancellationToken,
 ) -> Result<String, String> {
     let clean = sanitize_version(version);
-    let url = build_url(url, mirror);
+    let url = if mode == "proxy" { url.to_string() } else { build_url(url, mirror) };
+    let proxy_client = if mode == "proxy" {
+        Some(download_client(mode, proxy)?)
+    } else {
+        None
+    };
     let zip_path = paths
         .temp_dir()
         .join(format!(
@@ -265,7 +285,8 @@ pub async fn download_and_install(
     );
 
     let result = async {
-        let response = client
+        let http = proxy_client.as_ref().unwrap_or(client);
+        let response = http
             .get(&url)
             .header("User-Agent", "FrpUI/1.0.0")
             .send()

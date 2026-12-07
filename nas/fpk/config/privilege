@@ -1,7 +1,5 @@
 {
   "defaults": {
-    "run-as": "package"
-  },
-  "username": "frpui",
-  "groupname": "frpui"
+    "run-as": "root"
+  }
 }

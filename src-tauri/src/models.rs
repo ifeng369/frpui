@@ -147,6 +147,17 @@ pub struct AppSettings {
     pub auto_start_frps: bool,
     pub auto_start_app: bool,
     pub download_proxy: String,
+    pub download_mode: String,
+}
+
+impl AppSettings {
+    pub fn download_mirror(&self) -> &str {
+        if self.download_mode == "proxy" {
+            ""
+        } else {
+            self.download_proxy.as_str()
+        }
+    }
 }
 
 impl Default for AppSettings {
@@ -158,6 +169,7 @@ impl Default for AppSettings {
             auto_start_frps: false,
             auto_start_app: false,
             download_proxy: DEFAULT_DOWNLOAD_PROXY.to_string(),
+            download_mode: "prefix".into(),
         }
     }
 }

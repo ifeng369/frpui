@@ -24,13 +24,15 @@ fn add_candidate(list: &mut Vec<String>, url: &str) {
     }
 }
 
-fn candidates(url: &str, mirror: &str) -> Vec<String> {
+fn candidates(url: &str, mirror: &str, use_prefix: bool) -> Vec<String> {
     let mut list = Vec::new();
     let mirror = mirror.trim();
-    if !mirror.is_empty() {
-        add_candidate(&mut list, &build_url(url, mirror));
+    if use_prefix {
+        if !mirror.is_empty() {
+            add_candidate(&mut list, &build_url(url, mirror));
+        }
+        add_candidate(&mut list, &build_url(url, DEFAULT_PROXY));
     }
-    add_candidate(&mut list, &build_url(url, DEFAULT_PROXY));
     add_candidate(&mut list, url);
     list
 }
@@ -44,8 +46,8 @@ fn cache_bust(url: &str) -> String {
     format!("{url}{separator}_={stamp}")
 }
 
-async fn fetch_latest_json(client: &Client, mirror: &str) -> Result<String, String> {
-    let list = candidates(LATEST_URL, mirror);
+async fn fetch_latest_json(client: &Client, mirror: &str, use_prefix: bool) -> Result<String, String> {
+    let list = candidates(LATEST_URL, mirror, use_prefix);
     let mut errors = Vec::new();
     for url in list {
         let result = async {
@@ -171,8 +173,19 @@ fn parse_latest(body: &str) -> Result<AppUpdateRelease, String> {
     })
 }
 
-pub async fn check(client: &Client, mirror: &str, current: &str) -> Result<AppUpdateResult, String> {
-    let body = fetch_latest_json(client, mirror).await?;
+pub async fn check(
+    client: &Client,
+    mirror: &str,
+    current: &str,
+    mode: &str,
+    proxy: &str,
+) -> Result<AppUpdateResult, String> {
+    let http = if mode == "proxy" {
+        crate::release::download_client(mode, proxy)?
+    } else {
+        client.clone()
+    };
+    let body = fetch_latest_json(&http, mirror, mode != "proxy").await?;
     let release = parse_latest(&body)?;
     let has_update = compare_versions(&release.version, current) == Ordering::Greater;
     Ok(AppUpdateResult {
@@ -207,11 +220,13 @@ pub async fn download(
     client: &Client,
     asset: &AppUpdateAsset,
     mirror: &str,
+    mode: &str,
+    proxy: &str,
 ) -> Result<PathBuf, String> {
     let ext = Path::new(&asset.name)
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
-        .filter(|e| e == "zip" || e == "exe")
+        .filter(|e| e == "zip" || e == "exe" || e == "fpk")
         .unwrap_or_else(|| "exe".into());
     let target = paths.temp_dir().join(format!(
         "FrpUI_update_{}.{}",
@@ -229,10 +244,16 @@ pub async fn download(
     );
 
     let mut last_error = String::new();
-    for url in candidates(&asset.url, mirror) {
+    let proxy_client = if mode == "proxy" {
+        Some(crate::release::download_client(mode, proxy)?)
+    } else {
+        None
+    };
+    for url in candidates(&asset.url, mirror, mode != "proxy") {
         let _ = fs::remove_file(&target);
         let result = async {
-            let response = client
+            let http = proxy_client.as_ref().unwrap_or(client);
+            let response = http
                 .get(&url)
                 .header("User-Agent", "FrpUI/1.0.0")
                 .header("Accept", "application/octet-stream")
