@@ -215,6 +215,9 @@ fn default_ui_dir() -> PathBuf {
 #[tokio::main]
 async fn main() {
     let service = Arc::new(Service::new());
+    if let Err(error) = service.rpc("app.ready", json!({})).await {
+        eprintln!("[FrpUI] auto start failed: {error}");
+    }
     let ui_dir = default_ui_dir();
     if !ui_dir.join("index.html").exists() {
         eprintln!(
