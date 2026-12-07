@@ -797,7 +797,7 @@ if [ -d "$DATA" ]; then
 fi
 if [ -f "$DATA/config.json" ]; then cp "$DATA/config.json" "$BACKUP" 2>/dev/null && log "config backup ok"; fi
 "$CLI" stop frpui >> "$LOG" 2>&1; log "stop exit=$?"
-"$CLI" uninstall frpui --yes >> "$LOG" 2>&1; log "uninstall exit=$?"
+"$CLI" uninstall frpui >> "$LOG" 2>&1; log "uninstall exit=$?"
 pkill -f "frpui-server" >> "$LOG" 2>&1 || true
 pkill -f "$DATA/frpc" >> "$LOG" 2>&1 || true
 pkill -f "$DATA/frps" >> "$LOG" 2>&1 || true
@@ -806,8 +806,18 @@ for i in $(seq 1 20); do
   if ! pgrep -f "frpui-server" >/dev/null 2>&1; then break; fi
   sleep 0.5
 done
+UNINSTALL_STATUS="$("$CLI" check frpui 2>&1 || true)"
+echo "$UNINSTALL_STATUS" >> "$LOG"
+if [ "$UNINSTALL_STATUS" = "Installed" ]; then
+  log "uninstall failed: app is still installed"
+  "$CLI" start frpui >> "$LOG" 2>&1 || true
+  rm -f "$FPK"
+  exit 1
+fi
 "$CLI" install-fpk "$FPK" >> "$LOG" 2>&1; log "install-fpk exit=$?"
-"$CLI" start frpui >> "$LOG" 2>&1; log "start exit=$?"
+if [ -f /var/apps/frpui/manifest ]; then
+  log "installed version=$(grep '^version' /var/apps/frpui/manifest | head -n 1 | cut -d= -f2)"
+fi
 if [ -d "$DATA_BACKUP" ]; then
   mkdir -p "$DATA"
   cp -a "$DATA_BACKUP/." "$DATA/" 2>/dev/null && log "data restored"
@@ -817,7 +827,8 @@ if [ ! -f "$DATA/config.json" ] && [ -f "$BACKUP" ]; then
   mkdir -p "$DATA"
   cp "$BACKUP" "$DATA/config.json" 2>/dev/null && log "config restored"
 fi
-rm -f "$BACKUP"
+rm -f "$BACKUP" "$DATA/health.port" "$DATA/frpui.pid"
+"$CLI" start frpui >> "$LOG" 2>&1; log "start exit=$?"
 for i in $(seq 1 60); do
   HEALTH_PORT="$(cat "$DATA/health.port" 2>/dev/null || true)"
   if [ -n "$HEALTH_PORT" ] && curl -fsS --max-time 2 "http://127.0.0.1:$HEALTH_PORT/api/health" >/dev/null 2>&1; then log "service healthy"; break; fi
