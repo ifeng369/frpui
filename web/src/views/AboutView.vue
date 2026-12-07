@@ -82,10 +82,13 @@ function installUpdate() {
 async function showUpdateLog() {
   try {
     const result = await api.appUpdateLog();
-    DialogPlugin.alert({
+    let logDialog: { destroy(): void } | null = null;
+    logDialog = DialogPlugin.alert({
       header: '更新日志',
       width: '780px',
       placement: 'center',
+      onConfirm: () => logDialog?.destroy(),
+      onClose: () => logDialog?.destroy(),
       body: () =>
         h(
           'div',
