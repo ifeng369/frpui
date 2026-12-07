@@ -1,6 +1,6 @@
 [package]
 name = "frpui"
-version = "1.0.2"
+version = "1.0.22"
 description = "FrpUI frp client"
 authors = ["Frpee"]
 edition = "2021"

@@ -1120,7 +1120,7 @@ dependencies = [
 
 [[package]]
 name = "frpui"
-version = "1.0.2"
+version = "1.0.22"
 dependencies = [
  "arboard",
  "base64 0.22.1",

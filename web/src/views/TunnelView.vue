@@ -290,6 +290,7 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 
           <div class="proxy-actions">
             <t-tag
+              class="status-tag"
               size="small"
               variant="light"
               :theme="proxyOnline(proxy) ? 'success' : 'default'"
@@ -534,9 +535,14 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 }
 
 .proxy-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-areas:
+    'type name server actions'
+    'type local remote actions';
+  column-gap: 16px;
+  row-gap: 4px;
   align-items: center;
-  gap: 18px;
   padding: 13px 16px;
   border: 1px solid #edf0f4;
   border-radius: 12px;
@@ -554,9 +560,10 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 }
 
 .type-badge {
+  grid-area: type;
+  align-self: center;
   width: 36px;
   height: 36px;
-  flex: none;
   display: grid;
   place-items: center;
   border-radius: 50%;
@@ -597,8 +604,7 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 }
 
 .proxy-name {
-  flex: 1 1 0;
-  width: auto;
+  grid-area: name;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -607,7 +613,7 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 }
 
 .proxy-server-block {
-  flex: 1 1 0;
+  grid-area: server;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -643,20 +649,24 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
 }
 
 .addr-block {
-  flex: 1 1 0;
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .addr-block.local {
-  flex: 0 0 140px;
+  grid-area: local;
 }
 
 .addr-block.remote {
-  flex: 0 0 190px;
+  grid-area: remote;
 }
 
 .addr-label {
-  margin-bottom: 3px;
+  flex: none;
+  margin-bottom: 0;
+  white-space: nowrap;
   font-size: 11.5px;
   color: #9aa3b2;
 }
@@ -710,12 +720,18 @@ const runtimeVersion = computed(() => state.frpc.version ?? state.activeVersion 
   color: var(--brand);
 }
 
+.proxy-actions .status-tag {
+  transform: translateX(-8px);
+}
+
 .proxy-actions {
+  grid-area: actions;
+  align-self: center;
+  justify-self: end;
   display: flex;
   align-items: center;
   gap: 10px;
-  flex: none;
-  margin-left: 4px;
+  margin-left: 0;
 }
 
 .proxy-actions :deep(.t-switch) {

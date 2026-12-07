@@ -378,7 +378,7 @@ function commitOptionalPort(kind: 'http' | 'https') {
 .channel-row {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1fr) auto;
-  grid-template-areas: 'type one one actions' 'type local remote actions';
+  grid-template-areas: 'type one remote actions' 'type local remote actions';
   column-gap: 10px; row-gap: 3px;
   align-items: center;
   padding: 10px 12px;
@@ -407,7 +407,7 @@ function commitOptionalPort(kind: 'http' | 'https') {
 .stat-arrow { color: #8a94a6; font-weight: 600; }
 .line-two { display: contents; }
 .line-two .addr:nth-child(1) { grid-area: local; }
-.line-two .addr:nth-child(2) { grid-area: remote; }
+.line-two .addr:nth-child(2) { grid-area: remote; align-self: center; }
 .line-three { grid-area: three; display: flex; align-items: center; gap: 18px; min-width: 0; }
 .line-three :deep(.t-tag) { height: 20px; padding: 0 7px; font-size: 11px; }
 .addr { display: flex; align-items: center; gap: 4px; min-width: 0; }
