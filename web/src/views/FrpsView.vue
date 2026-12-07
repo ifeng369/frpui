@@ -249,10 +249,10 @@ function commitOptionalPort(kind: 'http' | 'https') {
         </div>
         <div class="line-two">
           <div class="addr">
-            <span class="addr-label">本地地址</span>
+            <span class="addr-label">客户端地址</span>
             <span class="addr-value">
-              <span class="addr-text">{{ channel.localAddr || '-' }}</span>
-              <button v-if="channel.localAddr && channel.localAddr !== '-'" class="copy-btn" type="button" title="复制本地地址" @click="copyText(channel.localAddr)">
+              <span class="addr-text">{{ channel.clientAddr || '-' }}</span>
+              <button v-if="channel.clientAddr" class="copy-btn" type="button" title="复制客户端地址" @click="copyText(channel.clientAddr)">
                 <CopyIcon />
               </button>
             </span>

@@ -94,7 +94,7 @@ jobs:
           Get-ChildItem FrpUI.exe,latest.json,release-notes.md | Select-Object Name,Length
 
       - name: Upload Windows release files
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: windows-release
           path: |
@@ -149,7 +149,7 @@ jobs:
           ls -lh "FrpUI-nas-${{ steps.meta.outputs.version }}-amd64.fpk"
 
       - name: Upload NAS release file
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: nas-release
           path: FrpUI-nas-${{ steps.meta.outputs.version }}-amd64.fpk
@@ -170,13 +170,13 @@ jobs:
           node-version: '22'
 
       - name: Download Windows release files
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v7
         with:
           name: windows-release
           path: release
 
       - name: Download NAS release file
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v7
         with:
           name: nas-release
           path: release

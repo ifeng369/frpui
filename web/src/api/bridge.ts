@@ -309,8 +309,28 @@ export const api = {
   },
   copy: (text: string) => {
     if (httpMode) {
-      void navigator.clipboard?.writeText(text);
-      return Promise.resolve({ ok: true });
+      const fallback = () => {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.left = '-9999px';
+        area.style.top = '0';
+        document.body.appendChild(area);
+        area.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(area);
+        if (!ok) throw new Error('copy failed');
+      };
+      try {
+        fallback();
+        return Promise.resolve({ ok: true });
+      } catch {
+        if (navigator.clipboard?.writeText) {
+          return navigator.clipboard.writeText(text).then(() => ({ ok: true }));
+        }
+        return Promise.reject(new Error('copy failed'));
+      }
     }
     return call<{ ok: boolean }>('clipboard.write', { text });
   },
