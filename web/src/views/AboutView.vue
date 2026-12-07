@@ -110,18 +110,26 @@ async function showUpdateLog() {
       <img class="about-logo" :src="logoUrl" alt="FrpUI" draggable="false" />
       <div class="about-title">FrpUI</div>
       <div class="about-version">v{{ state.info?.version ?? '1.0.0' }} · Windows</div>
-      <t-button
-        class="update-button"
-        variant="outline"
-        size="small"
-        :loading="state.appUpdateChecking"
-        @click="checkUpdate"
-      >
-        检查更新
-      </t-button>
-      <t-button class="update-log-button" variant="text" size="small" @click="showUpdateLog">
-        更新日志
-      </t-button>
+      <div class="about-actions">
+        <t-button
+          class="update-button"
+          variant="outline"
+          size="small"
+          :loading="state.appUpdateChecking"
+          @click="checkUpdate"
+        >
+          检查更新
+        </t-button>
+        <t-button
+          class="update-log-button"
+          variant="text"
+          theme="primary"
+          size="small"
+          @click="showUpdateLog"
+        >
+          更新日志
+        </t-button>
+      </div>
       <p class="about-desc">
         FrpUI 是一个基于 frp 的可视化内网穿透客户端，帮助你用最简单的方式把本地服务安全地暴露到公网。
       </p>
@@ -221,6 +229,12 @@ async function showUpdateLog() {
 
 .update-button {
   margin-top: 12px;
+}
+
+.about-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 
 .update-card {
@@ -437,7 +451,8 @@ async function showUpdateLog() {
 
 
 .update-log-button {
-  margin-left: 6px;
+  margin-top: 5px;
+  color: #2f54eb;
 }
 
 .update-log-wrap {
