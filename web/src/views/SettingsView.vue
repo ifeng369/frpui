@@ -510,7 +510,7 @@ onMounted(() => {
           <t-select
             v-model="proxyMode"
             class="proxy-select"
-            size="small"
+            size="medium"
             :options="proxyModeOptions"
             @change="commitProxyMode"
           />
@@ -521,7 +521,7 @@ onMounted(() => {
             @blur="commitProxy"
             @enter="commitProxy"
           />
-          <t-button variant="outline" size="small" @click="commitProxy">保存</t-button>
+          <t-button variant="outline" size="medium" @click="commitProxy">保存</t-button>
         </div>
       </div>
 
