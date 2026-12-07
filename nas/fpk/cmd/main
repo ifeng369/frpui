@@ -25,17 +25,23 @@ running() {
 cleanup_stale() {
   pkill -f "${APP_DIR}/bin/frpui-server" 2>/dev/null || true
   pkill -f "frpui-server" 2>/dev/null || true
+  pkill -f "${VAR_DIR}/frpc" 2>/dev/null || true
+  pkill -f "${VAR_DIR}/frps" 2>/dev/null || true
   i=0
   while [ "${i}" -lt 20 ]; do
-    if [ ! -f "${HEALTH_PORT_FILE}" ]; then
-      break
-    fi
-    if ! curl -fsS --max-time 1 "http://127.0.0.1:$(cat "${HEALTH_PORT_FILE}" 2>/dev/null)" >/dev/null 2>&1; then
+    if ! pgrep -f "frpui-server" >/dev/null 2>&1 \
+      && ! pgrep -f "${VAR_DIR}/frpc" >/dev/null 2>&1 \
+      && ! pgrep -f "${VAR_DIR}/frps" >/dev/null 2>&1; then
       break
     fi
     sleep 0.2
     i=$((i + 1))
   done
+  pkill -9 -f "${APP_DIR}/bin/frpui-server" 2>/dev/null || true
+  pkill -9 -f "frpui-server" 2>/dev/null || true
+  pkill -9 -f "${VAR_DIR}/frpc" 2>/dev/null || true
+  pkill -9 -f "${VAR_DIR}/frps" 2>/dev/null || true
+  rm -f "${HEALTH_PORT_FILE}"
 }
 
 start() {
