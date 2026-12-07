@@ -10,6 +10,6 @@ os_min_version=1.2.0401
 desktop_uidir=ui
 desktop_applaunchname=frpui.main
 service_port=7979
-checkport=true
+checkport=false
 ctl_stop=true
 micro_app=true

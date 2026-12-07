@@ -249,10 +249,14 @@ async fn main() {
     };
 
     if let Ok(health_bind) = std::env::var("FRPUI_HEALTH_BIND") {
+        let health_port_file = std::env::var("FRPUI_HEALTH_PORT_FILE").ok();
         let health_app = Router::new().route("/api/health", get(health));
         tokio::spawn(async move {
             match tokio::net::TcpListener::bind(&health_bind).await {
                 Ok(listener) => {
+                    if let (Some(path), Ok(addr)) = (health_port_file, listener.local_addr()) {
+                        let _ = tokio::fs::write(path, addr.port().to_string()).await;
+                    }
                     let _ = axum::serve(listener, health_app).await;
                 }
                 Err(error) => {

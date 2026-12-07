@@ -791,6 +791,11 @@ fi
 if [ -f "$DATA/config.json" ]; then cp "$DATA/config.json" "$BACKUP" 2>/dev/null && log "config backup ok"; fi
 "$CLI" stop frpui >> "$LOG" 2>&1; log "stop exit=$?"
 "$CLI" uninstall frpui --yes >> "$LOG" 2>&1; log "uninstall exit=$?"
+pkill -f "frpui-server" >> "$LOG" 2>&1 || true
+for i in $(seq 1 20); do
+  if ! curl -fsS --max-time 1 http://127.0.0.1:7979/api/health >/dev/null 2>&1; then break; fi
+  sleep 0.5
+done
 "$CLI" install-fpk "$FPK" >> "$LOG" 2>&1; log "install-fpk exit=$?"
 "$CLI" start frpui >> "$LOG" 2>&1; log "start exit=$?"
 if [ -d "$DATA_BACKUP" ]; then
@@ -804,7 +809,8 @@ if [ ! -f "$DATA/config.json" ] && [ -f "$BACKUP" ]; then
 fi
 rm -f "$BACKUP"
 for i in $(seq 1 60); do
-  if curl -fsS --max-time 2 http://127.0.0.1:7979/api/health >/dev/null 2>&1; then log "service healthy"; break; fi
+  HEALTH_PORT="$(cat "$DATA/health.port" 2>/dev/null || true)"
+  if [ -n "$HEALTH_PORT" ] && curl -fsS --max-time 2 "http://127.0.0.1:${HEALTH_PORT}/api/health" >/dev/null 2>&1; then log "service healthy"; break; fi
   sleep 1
 done
 rm -f "$FPK"

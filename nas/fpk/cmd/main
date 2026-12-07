@@ -5,7 +5,8 @@ APP_DIR="${TRIM_APPDEST:-$(cd "$(dirname "$0")/.." && pwd)}"
 VAR_DIR="${TRIM_PKGVAR:-${APP_DIR}/var}"
 SOCKET="${APP_DIR}/app.sock"
 PIDFILE="${VAR_DIR}/frpui.pid"
-HEALTH_BIND="127.0.0.1:7979"
+HEALTH_PORT_FILE="${VAR_DIR}/health.port"
+HEALTH_BIND="127.0.0.1:0"
 FRPUI_VERSION="$(cat "${APP_DIR}/bin/version" 2>/dev/null || true)"
 if [ -z "${FRPUI_VERSION}" ]; then
   FRPUI_VERSION="$(grep '^version=' "${APP_DIR}/manifest" 2>/dev/null | head -n 1 | cut -d= -f2)"
@@ -21,22 +22,43 @@ running() {
   kill -0 "${PID}" 2>/dev/null
 }
 
+cleanup_stale() {
+  pkill -f "${APP_DIR}/bin/frpui-server" 2>/dev/null || true
+  pkill -f "frpui-server" 2>/dev/null || true
+  i=0
+  while [ "${i}" -lt 20 ]; do
+    if [ ! -f "${HEALTH_PORT_FILE}" ]; then
+      break
+    fi
+    if ! curl -fsS --max-time 1 "http://127.0.0.1:$(cat "${HEALTH_PORT_FILE}" 2>/dev/null)" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.2
+    i=$((i + 1))
+  done
+}
+
 start() {
   if running; then
     return 0
   fi
-  rm -f "${SOCKET}" "${PIDFILE}"
+  cleanup_stale
+  rm -f "${SOCKET}" "${PIDFILE}" "${HEALTH_PORT_FILE}"
   FRPUI_DATA_DIR="${VAR_DIR}" \
   FRPUI_UI_DIR="${APP_DIR}/ui" \
   FRPUI_SOCKET="${SOCKET}" \
   FRPUI_GATEWAY_PREFIX="/app/frpui" \
   FRPUI_HEALTH_BIND="${HEALTH_BIND}" \
+  FRPUI_HEALTH_PORT_FILE="${HEALTH_PORT_FILE}" \
   "${APP_DIR}/bin/frpui-server" >>"${VAR_DIR}/server.log" 2>&1 &
   echo $! >"${PIDFILE}"
   i=0
   while [ "${i}" -lt 50 ]; do
-    if curl -fsS "http://${HEALTH_BIND}/api/health" >/dev/null 2>&1; then
-      return 0
+    if [ -s "${HEALTH_PORT_FILE}" ]; then
+      HEALTH_PORT="$(cat "${HEALTH_PORT_FILE}" 2>/dev/null || true)"
+      if [ -n "${HEALTH_PORT}" ] && curl -fsS "http://127.0.0.1:${HEALTH_PORT}/api/health" >/dev/null 2>&1; then
+        return 0
+      fi
     fi
     sleep 0.2
     i=$((i + 1))
@@ -47,7 +69,7 @@ start() {
 
 stop() {
   if ! running; then
-    rm -f "${SOCKET}" "${PIDFILE}"
+    rm -f "${SOCKET}" "${PIDFILE}" "${HEALTH_PORT_FILE}"
     return 0
   fi
   PID="$(cat "${PIDFILE}")"
@@ -60,7 +82,7 @@ stop() {
   if kill -0 "${PID}" 2>/dev/null; then
     kill -KILL "${PID}" 2>/dev/null || true
   fi
-  rm -f "${SOCKET}" "${PIDFILE}"
+  rm -f "${SOCKET}" "${PIDFILE}" "${HEALTH_PORT_FILE}"
 }
 
 status() {
