@@ -1029,10 +1029,7 @@ fn center_main_window_on_cursor(app: &AppHandle, window: &WebviewWindow) {
 
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
-        let was_visible = window.is_visible().unwrap_or(false);
-        if !was_visible {
-            center_main_window_on_cursor(app, &window);
-        }
+        // 已运行实例再次唤起时保留窗口最后一次所在显示器和位置，不重新居中。
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();

@@ -42,6 +42,18 @@ git push origin v1.0.1
 
 客户端启动时会自动检查更新，也可在「关于应用」中手动点击「检查更新」。frpc 版本列表与下载、FrpUI 客户端更新都使用 `downloadProxy` 配置的加速前缀；留空时默认使用 `https://gh.ifeng369.top/`，失败后回退 GitHub 直连。
 
+## 飞牛 NAS / FnDepot
+
+飞牛 NAS 版本使用 `src-server` 无头服务和 `nas/fpk` 原生 FPK，管理页面只通过飞牛统一网关访问，不开放普通端口入口。
+
+FnDepot 源配置在仓库根目录 `fnpack.json`。添加源时可直接使用 JSON 直链：
+
+```text
+https://raw.githubusercontent.com/ifeng369/frpui/main/fnpack.json
+```
+
+只有在对应 GitHub Release 已上传 `FrpUI-nas-<version>-amd64.fpk` 后，源中的应用才能安装。推送 `v*` 标签时 `NAS FPK` 工作流会构建 FPK 并附加到同版本 Release。
+
 ## 数据目录
 
 配置、frpc 版本、日志与下载缓存统一保存在：
