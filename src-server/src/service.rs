@@ -765,9 +765,12 @@ fn install_fpk(paths: &AppPaths, path: &std::path::Path) -> Result<(), String> {
         let stamp = chrono::Local::now().format("%Y%m%d%H%M%S");
         let script_path = std::env::temp_dir().join(format!("frpui-update-{stamp}.sh"));
         let backup_path = std::env::temp_dir().join(format!("frpui-config-{stamp}.json"));
+        let data_backup = std::env::temp_dir().join(format!("frpui-data-{stamp}"));
+        let fpk_copy = std::env::temp_dir().join(format!("frpui-update-{stamp}.fpk"));
+        std::fs::copy(path, &fpk_copy).map_err(|e| format!("复制安装包失败：{e}"))?;
         let data_dir = paths.root.to_string_lossy().to_string();
         let data_log = update_log_path(paths).to_string_lossy().to_string();
-        let fpk = path.to_string_lossy().to_string();
+        let fpk = fpk_copy.to_string_lossy().to_string();
         let script = format!(
             r#"#!/bin/sh
 LOG="/var/log/frpui-update.log"
@@ -776,16 +779,25 @@ DATA="{data_dir}"
 FPK="{fpk}"
 CLI="{cli}"
 BACKUP="{backup_path}"
+DATA_BACKUP="{data_backup}"
 mkdir -p "$(dirname "$DATA_LOG")" 2>/dev/null
 log() {{ echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG" 2>/dev/null; echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$DATA_LOG" 2>/dev/null; }}
 log "===== update helper start pid $$ ====="
 log "fpk: $FPK"
 log "data: $DATA"
+if [ -d "$DATA" ]; then
+  cp -a "$DATA" "$DATA_BACKUP" 2>/dev/null && log "data backup ok"
+fi
 if [ -f "$DATA/config.json" ]; then cp "$DATA/config.json" "$BACKUP" 2>/dev/null && log "config backup ok"; fi
 "$CLI" stop frpui >> "$LOG" 2>&1; log "stop exit=$?"
-"$CLI" uninstall frpui >> "$LOG" 2>&1; log "uninstall exit=$?"
+"$CLI" uninstall frpui --yes >> "$LOG" 2>&1; log "uninstall exit=$?"
 "$CLI" install-fpk "$FPK" >> "$LOG" 2>&1; log "install-fpk exit=$?"
 "$CLI" start frpui >> "$LOG" 2>&1; log "start exit=$?"
+if [ -d "$DATA_BACKUP" ]; then
+  mkdir -p "$DATA"
+  cp -a "$DATA_BACKUP/." "$DATA/" 2>/dev/null && log "data restored"
+  rm -rf "$DATA_BACKUP"
+fi
 if [ ! -f "$DATA/config.json" ] && [ -f "$BACKUP" ]; then
   mkdir -p "$DATA"
   cp "$BACKUP" "$DATA/config.json" 2>/dev/null && log "config restored"
@@ -803,6 +815,7 @@ log "===== update helper done ====="
             fpk = fpk,
             cli = cli,
             backup_path = backup_path.display(),
+            data_backup = data_backup.display(),
         );
         std::fs::write(&script_path, script).map_err(|e| format!("写入更新脚本失败：{e}"))?;
         let _ = std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o700));
