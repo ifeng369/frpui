@@ -1,0 +1,73 @@
+#!/bin/sh
+set -eu
+
+APP_DIR="${TRIM_APPDEST:-$(cd "$(dirname "$0")/.." && pwd)}"
+VAR_DIR="${TRIM_PKGVAR:-${APP_DIR}/var}"
+SOCKET="${APP_DIR}/app.sock"
+PIDFILE="${VAR_DIR}/frpui.pid"
+HEALTH_BIND="127.0.0.1:7979"
+
+mkdir -p "${VAR_DIR}" "${VAR_DIR}/logs" "${VAR_DIR}/cache" "${VAR_DIR}/tmp"
+
+running() {
+  [ -f "${PIDFILE}" ] || return 1
+  PID="$(cat "${PIDFILE}" 2>/dev/null || true)"
+  [ -n "${PID}" ] || return 1
+  kill -0 "${PID}" 2>/dev/null
+}
+
+start() {
+  if running; then
+    return 0
+  fi
+  rm -f "${SOCKET}" "${PIDFILE}"
+  FRPUI_DATA_DIR="${VAR_DIR}" \
+  FRPUI_UI_DIR="${APP_DIR}/ui" \
+  FRPUI_SOCKET="${SOCKET}" \
+  FRPUI_GATEWAY_PREFIX="/app/frpui" \
+  FRPUI_HEALTH_BIND="${HEALTH_BIND}" \
+  "${APP_DIR}/bin/frpui-server" >>"${VAR_DIR}/server.log" 2>&1 &
+  echo $! >"${PIDFILE}"
+  i=0
+  while [ "${i}" -lt 50 ]; do
+    if curl -fsS "http://${HEALTH_BIND}/api/health" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.2
+    i=$((i + 1))
+  done
+  echo "FrpUI health check failed" >&2
+  return 1
+}
+
+stop() {
+  if ! running; then
+    rm -f "${SOCKET}" "${PIDFILE}"
+    return 0
+  fi
+  PID="$(cat "${PIDFILE}")"
+  kill -TERM "${PID}" 2>/dev/null || true
+  i=0
+  while [ "${i}" -lt 50 ] && kill -0 "${PID}" 2>/dev/null; do
+    sleep 0.2
+    i=$((i + 1))
+  done
+  if kill -0 "${PID}" 2>/dev/null; then
+    kill -KILL "${PID}" 2>/dev/null || true
+  fi
+  rm -f "${SOCKET}" "${PIDFILE}"
+}
+
+status() {
+  if running; then
+    return 0
+  fi
+  return 3
+}
+
+case "${1:-start}" in
+  start) start ;;
+  stop) stop ;;
+  status) status ;;
+  *) echo "usage: $0 {start|stop|status}" >&2; exit 2 ;;
+esac

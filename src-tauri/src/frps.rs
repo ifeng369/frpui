@@ -1,4 +1,4 @@
-use crate::events::emit_event;
+use crate::events::{emit_event, AppHandle};
 use crate::frpc::{
     attach_child_job, close_job, compare_versions, is_parsable, now_millis,
 };
@@ -16,7 +16,6 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::AppHandle;
 
 const MAX_BUFFERED_LINES: usize = 3000;
 
@@ -176,7 +175,7 @@ impl FrpsManager {
                 if !dir.is_dir() {
                     continue;
                 }
-                let exe = dir.join("frps.exe");
+                let exe = dir.join(if cfg!(windows) { "frps.exe" } else { "frps" });
                 if !exe.exists() {
                     continue;
                 }
@@ -370,6 +369,7 @@ impl FrpsManager {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000);
         }
+        crate::process::configure(&mut command);
         let mut child = command.spawn().map_err(|e| format!("frps 启动失败：{e}"))?;
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
@@ -434,8 +434,7 @@ impl FrpsManager {
             emit_event(app, "frps.log", serde_json::to_value(line).unwrap_or(Value::Null));
         }
         if let Some(mut child) = m.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+            crate::process::terminate(&mut child);
         }
         if let Some(job) = m.job.take() {
             close_job(job);

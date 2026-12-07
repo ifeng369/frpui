@@ -1,0 +1,63 @@
+name: NAS FPK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version (without v)
+        required: false
+        default: 1.0.22
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-fpk:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-server -> target
+
+      - name: Resolve version
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="${{ inputs.version }}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building FrpUI NAS $VERSION"
+
+      - name: Build FPK
+        shell: bash
+        env:
+          FRPUI_VERSION: ${{ steps.meta.outputs.version }}
+          FRP_ARCH: amd64
+        run: bash nas/build-fpk.sh
+
+      - name: Upload FPK
+        uses: actions/upload-artifact@v4
+        with:
+          name: FrpUI-nas-${{ steps.meta.outputs.version }}-amd64
+          path: nas/build/frpui/*.fpk
+          if-no-files-found: error

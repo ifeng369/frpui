@@ -23,6 +23,19 @@ import { listen } from '@tauri-apps/api/event';
 
 const chromeWebview = (window as any).chrome?.webview;
 const tauriInternals = (window as any).__TAURI_INTERNALS__;
+const httpBase = (() => {
+  const path = window.location.pathname;
+  if (path.endsWith('/')) return path;
+  if (path.endsWith('/index.html')) return path.slice(0, -'index.html'.length);
+  if (!path.includes('.')) return `${path}/`;
+  return path.slice(0, path.lastIndexOf('/') + 1);
+})();
+
+const httpMode =
+  !chromeWebview &&
+  !tauriInternals &&
+  /^https?:$/.test(window.location.protocol) &&
+  !['5173', '4173'].includes(window.location.port);
 
 export const isTauri = !!tauriInternals;
 export const isNative = !!chromeWebview || isTauri;
@@ -34,6 +47,20 @@ if (isTauri) {
       emit(payload.name, payload.data);
     }
   });
+}
+
+if (httpMode) {
+  const source = new EventSource(`${httpBase}api/events`);
+  source.onmessage = (event) => {
+    try {
+      const payload = JSON.parse(event.data);
+      if (payload && typeof payload.name === 'string') {
+        emit(payload.name, payload.data);
+      }
+    } catch {
+      /* ignore malformed events */
+    }
+  };
 }
 
 const pending = new Map<
@@ -97,8 +124,41 @@ function tauriCall<T>(method: string, params: any, timeoutMs: number): Promise<T
   });
 }
 
+async function httpCall<T>(method: string, params: any, timeoutMs: number): Promise<T> {  const controller = new AbortController();
+  const timer =
+    timeoutMs > 0
+      ? window.setTimeout(() => controller.abort(), timeoutMs)
+      : undefined;
+  try {
+    const response = await fetch(`${httpBase}api/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: ++seq, method, params }),
+      signal: controller.signal
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new Error(payload?.error || `请求失败（${response.status}）`);
+    }
+    if (!payload || payload.ok !== true) {
+      throw new Error(payload?.error || '操作失败');
+    }
+    return payload.result as T;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new Error('请求超时，请重试');
+    }
+    throw error instanceof Error ? error : new Error(String(error));
+  } finally {
+    if (timer) window.clearTimeout(timer);
+  }
+}
+
 export function call<T = any>(method: string, params: any = {}, timeoutMs = 30000): Promise<T> {
-  if (!isNative) return mockCall(method, params) as Promise<T>;
+  if (!isNative) {
+    if (httpMode) return httpCall<T>(method, params, timeoutMs);
+    return mockCall(method, params) as Promise<T>;
+  }
   if (isTauri) return tauriCall<T>(method, params, timeoutMs);
 
   const id = ++seq;
@@ -130,6 +190,12 @@ export function call<T = any>(method: string, params: any = {}, timeoutMs = 3000
 
 /** Fire-and-forget message (window drag/resize), no pending promise is kept. */
 export function notify(method: string, params: any = {}) {
+  if (httpMode) {
+    void httpCall(method, params, 5000).catch(() => {
+      /* ignore */
+    });
+    return;
+  }
   if (!isNative) return;
   if (isTauri) {
     void invoke('rpc', { method, params }).catch(() => {
@@ -145,6 +211,47 @@ export function notify(method: string, params: any = {}) {
 }
 
 /* Typed helpers used by the store */
+
+export const isHttpMode = httpMode;
+
+async function pickAndUpload(target: 'frpc' | 'frps'): Promise<RefreshResult | null> {
+  if (!httpMode) return null;
+  const file = await new Promise<File | null>((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.zip,.exe,.tar.gz,.tgz';
+    input.style.position = 'fixed';
+    input.style.left = '-9999px';
+    document.body.appendChild(input);
+
+    let settled = false;
+    const finish = (value: File | null) => {
+      if (settled) return;
+      settled = true;
+      input.remove();
+      resolve(value);
+    };
+
+    input.onchange = () => finish(input.files?.[0] ?? null);
+    window.addEventListener(
+      'focus',
+      () => window.setTimeout(() => finish(input.files?.[0] ?? null), 300),
+      { once: true }
+    );
+    input.click();
+  });
+  if (!file) return null;
+
+  const response = await fetch(
+    `${httpBase}api/import?target=${encodeURIComponent(target)}&filename=${encodeURIComponent(file.name)}`,
+    { method: 'POST', body: file }
+  );
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload?.ok) {
+    throw new Error(payload?.error || `上传失败（${response.status}）`);
+  }
+  return payload.result as RefreshResult;
+}
 
 export const api = {
   info: () => call<AppInfo>('app.info'),
@@ -162,6 +269,7 @@ export const api = {
   frpsActivate: (version: string) => call<VersionsResult>('frps.activate', { version }, 60000),
   frpsRemove: (version: string) => call<VersionsResult>('frps.remove', { version }),
   frpsImport: () => call<RefreshResult>('frps.import', {}, 0),
+  uploadImport: (target: 'frpc' | 'frps') => pickAndUpload(target),
   channels: () => call<FrpsChannel[]>('frps.channels'),
   setChannelEnabled: (name: string, enabled: boolean) =>
     call<FrpsChannel>('frps.channel.setEnabled', { name, enabled }),
@@ -192,8 +300,20 @@ export const api = {
   openLogs: (target: 'frpc' | 'frps' = 'frpc') => call<{ ok: boolean }>('logs.open', { target }),
   openDataDir: () => call<{ ok: boolean }>('app.openDataDir'),
   openFolder: (which: 'data' | 'frpc' | 'logs') => call<{ ok: boolean }>('app.openFolder', { which }),
-  openExternal: (url: string) => call<{ ok: boolean }>('shell.open', { url }),
-  copy: (text: string) => call<{ ok: boolean }>('clipboard.write', { text }),
+  openExternal: (url: string) => {
+    if (httpMode) {
+      window.open(url, '_blank', 'noopener');
+      return Promise.resolve({ ok: true });
+    }
+    return call<{ ok: boolean }>('shell.open', { url });
+  },
+  copy: (text: string) => {
+    if (httpMode) {
+      void navigator.clipboard?.writeText(text);
+      return Promise.resolve({ ok: true });
+    }
+    return call<{ ok: boolean }>('clipboard.write', { text });
+  },
   windowMinimize: () => call<{ ok: boolean }>('window.minimize'),
   windowClose: () => call<{ ok: boolean }>('window.close'),
   windowConfirmClose: () => call<{ ok: boolean }>('window.confirmClose'),

@@ -1,4 +1,4 @@
-use crate::events::emit_event;
+use crate::events::{emit_event, AppHandle};
 use crate::models::{AppConfig, FrpcState, InstalledVersion, LogLine, ProxyConfig, ServerConfig};
 use crate::paths::{file_size, sanitize_version, AppPaths};
 use regex::Regex;
@@ -22,7 +22,6 @@ use windows::Win32::System::JobObjects::{
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::AppHandle;
 
 const MAX_BUFFERED_LINES: usize = 3000;
 
@@ -238,7 +237,7 @@ impl FrpcManager {
                 if !dir.is_dir() {
                     continue;
                 }
-                let exe = dir.join("frpc.exe");
+                let exe = dir.join(if cfg!(windows) { "frpc.exe" } else { "frpc" });
                 if !exe.exists() {
                     continue;
                 }
@@ -451,6 +450,8 @@ impl FrpcManager {
                 .stderr(Stdio::piped());
             no_window(&mut command);
 
+            crate::process::configure(&mut command);
+
             let mut child = match command.spawn() {
                 Ok(child) => child,
                 Err(error) => {
@@ -545,8 +546,7 @@ impl FrpcManager {
             emit_event(app, "frpc.log", serde_json::to_value(line).unwrap_or(Value::Null));
         }
         for mut instance in m.instances.drain(..) {
-            let _ = instance.child.kill();
-            let _ = instance.child.wait();
+            crate::process::terminate(&mut instance.child);
             if let Some(job) = instance.job.take() {
                 close_job(job);
             }
@@ -589,8 +589,7 @@ fn group_proxies(cfg: &AppConfig) -> Vec<(ServerConfig, Vec<ProxyConfig>)> {
 
 fn cleanup_instances(instances: &mut Vec<FrpcInstance>) {
     for mut instance in instances.drain(..) {
-        let _ = instance.child.kill();
-        let _ = instance.child.wait();
+        crate::process::terminate(&mut instance.child);
         if let Some(job) = instance.job.take() {
             close_job(job);
         }

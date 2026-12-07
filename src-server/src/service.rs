@@ -1,0 +1,600 @@
+use crate::config;
+use crate::events::{emit_event, AppHandle};
+use crate::frpc::FrpcManager;
+use crate::frps::{self, FrpsManager};
+use crate::models::{
+    AppConfig, ChannelStore, EnabledModes, FrpcState, ProxyConfig, SaveConfigPayload,
+};
+use crate::paths::AppPaths;
+use crate::release;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio_util::sync::CancellationToken;
+
+pub struct Service {
+    pub paths: AppPaths,
+    config: Mutex<AppConfig>,
+    frpc: Arc<Mutex<FrpcManager>>,
+    frps: Arc<Mutex<FrpsManager>>,
+    channels: Arc<Mutex<ChannelStore>>,
+    client: reqwest::Client,
+    downloads: Mutex<HashMap<String, CancellationToken>>,
+    ready: AtomicBool,
+}
+
+impl Service {
+    pub fn new() -> Self {
+        let paths = AppPaths::new();
+        let cfg = config::load(&paths);
+        let channels = frps::load_channels(&paths);
+        let client = reqwest::Client::builder()
+            .user_agent("FrpUI-NAS/1.0.22")
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self {
+            frpc: Arc::new(Mutex::new(FrpcManager::new(paths.clone()))),
+            frps: Arc::new(Mutex::new(FrpsManager::new(paths.clone()))),
+            channels: Arc::new(Mutex::new(channels)),
+            paths,
+            config: Mutex::new(cfg),
+            client,
+            downloads: Mutex::new(HashMap::new()),
+            ready: AtomicBool::new(false),
+        }
+    }
+
+    pub fn config(&self) -> AppConfig {
+        self.config.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    pub fn shutdown(&self) {
+        let app = AppHandle;
+        if self.frpc.lock().map(|g| g.is_running()).unwrap_or(false) {
+            let _ = FrpcManager::stop(&self.frpc, &app);
+        }
+        if self.frps.lock().map(|g| g.is_running()).unwrap_or(false) {
+            let _ = FrpsManager::stop(&self.frps, &app);
+        }
+    }
+
+    fn save_config(&self, cfg: &AppConfig) -> Result<(), String> {
+        config::save(&self.paths, cfg)?;
+        if let Ok(mut guard) = self.config.lock() {
+            *guard = cfg.clone();
+        }
+        Ok(())
+    }
+
+    pub fn import_file(&self, target: &str, source: &std::path::Path) -> Result<Value, String> {
+        if target != "frpc" && target != "frps" {
+            return Err("导入目标无效".into());
+        }
+        let imported = release::import_local(&self.paths, source, target)?;
+        let mut cfg = self.config();
+        if target == "frps" {
+            if cfg.active_frps_version.as_deref().unwrap_or("").is_empty() {
+                cfg.active_frps_version = Some(imported.clone());
+            }
+        } else if cfg.active_version.as_deref().unwrap_or("").is_empty() {
+            cfg.active_version = Some(imported.clone());
+        }
+        self.save_config(&cfg)?;
+        let versions = self.versions_for(target, &cfg);
+        Ok(json!({
+            "cancelled": false,
+            "version": imported,
+            "activeVersion": versions.get("activeVersion"),
+            "installed": versions.get("installed")
+        }))
+    }
+
+    fn versions_for(&self, target: &str, cfg: &AppConfig) -> Value {
+        if target == "frps" {
+            let guard = match self.frps.lock() {
+                Ok(g) => g,
+                Err(_) => return json!({ "activeVersion": null, "installed": [] }),
+            };
+            let active = guard.active_version(cfg.active_frps_version.as_deref());
+            let installed = guard.installed_versions(cfg.active_frps_version.as_deref());
+            return json!({ "activeVersion": active, "installed": installed });
+        }
+        let guard = match self.frpc.lock() {
+            Ok(g) => g,
+            Err(_) => return json!({ "activeVersion": null, "installed": [] }),
+        };
+        let active = guard.active_version(cfg.active_version.as_deref());
+        let installed = guard.installed_versions(cfg.active_version.as_deref());
+        json!({ "activeVersion": active, "installed": installed })
+    }
+
+    pub fn snapshot_json(&self) -> Value {
+        let cfg = self.config();
+        let (active, installed, frpc_state) = match self.frpc.lock() {
+            Ok(guard) => (
+                guard.active_version(cfg.active_version.as_deref()),
+                guard.installed_versions(cfg.active_version.as_deref()),
+                guard.state(),
+            ),
+            Err(_) => (None, Vec::new(), FrpcState::default()),
+        };
+        let (active_frps, installed_frps, frps_state) = match self.frps.lock() {
+            Ok(guard) => (
+                guard.active_version(cfg.active_frps_version.as_deref()),
+                guard.installed_versions(cfg.active_frps_version.as_deref()),
+                guard.state(),
+            ),
+            Err(_) => (None, Vec::new(), FrpcState::default()),
+        };
+        let channels = self
+            .channels
+            .lock()
+            .map(|g| g.channels.clone())
+            .unwrap_or_default();
+        json!({
+            "server": cfg.server,
+            "proxies": cfg.proxies,
+            "settings": cfg.settings,
+            "frps": cfg.frps,
+            "enabledModes": cfg.enabled_modes,
+            "defaultView": cfg.default_view,
+            "activeVersion": active,
+            "activeFrpsVersion": active_frps,
+            "installed": installed,
+            "installedFrps": installed_frps,
+            "frpcState": frpc_state,
+            "frpsState": frps_state,
+            "channels": channels,
+            "window": { "maximized": false, "width": 1000, "height": 650 }
+        })
+    }
+
+    pub async fn rpc(&self, method: &str, params: Value) -> Result<Value, String> {
+        let app = AppHandle;
+        match method {
+            "app.info" => Ok(json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "dataDir": self.paths.root.to_string_lossy(),
+                "logPath": self.paths.log_file().to_string_lossy(),
+                "os": std::env::consts::OS,
+                "arch": if std::env::consts::ARCH == "x86_64" { "x64" } else { std::env::consts::ARCH },
+                "maximized": false
+            })),
+            "app.ready" => {
+                if self.ready.swap(true, Ordering::SeqCst) {
+                    return Ok(json!({ "autoStarted": false, "error": null }));
+                }
+                let cfg = self.config();
+                let mut auto_started = false;
+                let mut error = None;
+                let running = self.frpc.lock().map(|g| g.is_running()).unwrap_or(false);
+                if cfg.settings.auto_start_frpc && cfg.enabled_modes.frpc && !running {
+                    match FrpcManager::start(&self.frpc, &cfg, &app) {
+                        Ok(_) => auto_started = true,
+                        Err(e) => error = Some(e),
+                    }
+                }
+                let frps_running = self.frps.lock().map(|g| g.is_running()).unwrap_or(false);
+                if cfg.settings.auto_start_frps && cfg.enabled_modes.frps && !frps_running {
+                    match FrpsManager::start(&self.frps, &cfg, &app, self.channels.clone()) {
+                        Ok(_) => auto_started = true,
+                        Err(e) => {
+                            if error.is_none() {
+                                error = Some(e);
+                            }
+                        }
+                    }
+                }
+                let versions = self.versions_for("frpc", &cfg);
+                Ok(json!({
+                    "autoStarted": auto_started,
+                    "error": error,
+                    "activeVersion": versions.get("activeVersion"),
+                    "installed": versions.get("installed")
+                }))
+            }
+            "config.get" => Ok(self.snapshot_json()),
+            "config.save" => {
+                let payload: SaveConfigPayload = serde_json::from_value(params)
+                    .map_err(|e| format!("配置参数无效：{e}"))?;
+                let mut cfg = self.config();
+                let previous = cfg.clone();
+                let server = payload.server.unwrap_or_else(|| cfg.server.clone());
+                let proxies = payload.proxies.unwrap_or_else(|| cfg.proxies.clone());
+                validate_proxies(&proxies)?;
+                cfg.server = server;
+                cfg.proxies = proxies;
+                if let Some(settings) = payload.settings {
+                    cfg.settings = settings;
+                }
+                if let Some(frps) = payload.frps {
+                    if frps.bind_port == 0 {
+                        return Err("frps 服务端口不能为 0".into());
+                    }
+                    cfg.frps = frps;
+                }
+                if let Some(modes) = payload.enabled_modes {
+                    if !modes.frpc && !modes.frps {
+                        return Err("客户端和服务端至少启用一个".into());
+                    }
+                    cfg.enabled_modes = modes;
+                }
+                if let Some(view) = payload.default_view {
+                    cfg.default_view = if view == "frps" { "frps".into() } else { "frpc".into() };
+                }
+                self.save_config(&cfg)?;
+
+                let running = self.frpc.lock().map(|g| g.is_running()).unwrap_or(false);
+                let mut restarted = false;
+                let mut restart_error = None;
+                if running && payload.restart_if_running {
+                    if cfg.proxies.iter().any(|proxy| proxy.enabled) {
+                        match FrpcManager::restart(&self.frpc, &cfg, &app) {
+                            Ok(_) => restarted = true,
+                            Err(e) => restart_error = Some(e),
+                        }
+                    } else {
+                        let _ = FrpcManager::stop(&self.frpc, &app);
+                    }
+                } else if running {
+                    if let Ok(mut guard) = self.frpc.lock() {
+                        let changed = cfg.server != previous.server || cfg.proxies != previous.proxies;
+                        if changed {
+                            if let Some(next) = guard.mark_dirty() {
+                                drop(guard);
+                                emit_event(&app, "frpc.state", serde_json::to_value(next).unwrap_or(Value::Null));
+                            }
+                        }
+                    }
+                }
+                if !cfg.enabled_modes.frpc {
+                    if self.frpc.lock().map(|g| g.is_running()).unwrap_or(false) {
+                        let _ = FrpcManager::stop(&self.frpc, &app);
+                    }
+                }
+                let frps_running = self.frps.lock().map(|g| g.is_running()).unwrap_or(false);
+                let mut frps_restarted = false;
+                let mut frps_restart_error = None;
+                if !cfg.enabled_modes.frps {
+                    if frps_running {
+                        let _ = FrpsManager::stop(&self.frps, &app);
+                    }
+                } else if frps_running && payload.restart_if_running {
+                    match FrpsManager::restart(&self.frps, &cfg, &app, self.channels.clone()) {
+                        Ok(_) => frps_restarted = true,
+                        Err(e) => frps_restart_error = Some(e),
+                    }
+                } else if frps_running {
+                    if let Ok(mut guard) = self.frps.lock() {
+                        if cfg.frps != previous.frps {
+                            if let Some(next) = guard.mark_dirty() {
+                                drop(guard);
+                                emit_event(&app, "frps.state", serde_json::to_value(next).unwrap_or(Value::Null));
+                            }
+                        }
+                    }
+                }
+                Ok(json!({
+                    "saved": true,
+                    "restarted": restarted,
+                    "restartError": restart_error,
+                    "frpsRestarted": frps_restarted,
+                    "frpsRestartError": frps_restart_error,
+                    "state": self.frpc.lock().map(|g| g.state()).unwrap_or_default(),
+                    "frpsState": self.frps.lock().map(|g| g.state()).unwrap_or_default()
+                }))
+            }
+            "modes.set" => {
+                let mut cfg = self.config();
+                let frpc = bool_param(&params, "frpc", cfg.enabled_modes.frpc);
+                let frps = bool_param(&params, "frps", cfg.enabled_modes.frps);
+                if !frpc && !frps {
+                    return Err("客户端和服务端至少启用一个".into());
+                }
+                cfg.enabled_modes = EnabledModes { frpc, frps };
+                if cfg.default_view == "frps" && !frps {
+                    cfg.default_view = "frpc".into();
+                }
+                self.save_config(&cfg)?;
+                if !frpc {
+                    let _ = FrpcManager::stop(&self.frpc, &app);
+                }
+                if !frps {
+                    let _ = FrpsManager::stop(&self.frps, &app);
+                }
+                Ok(json!({ "ok": true, "enabledModes": cfg.enabled_modes, "defaultView": cfg.default_view }))
+            }
+            "frps.state" => Ok(serde_json::to_value(self.frps.lock().map(|g| g.state()).unwrap_or_default()).unwrap_or(Value::Null)),
+            "frps.start" => {
+                let cfg = self.config();
+                Ok(serde_json::to_value(FrpsManager::start(&self.frps, &cfg, &app, self.channels.clone())?).unwrap_or(Value::Null))
+            }
+            "frps.stop" => Ok(serde_json::to_value(FrpsManager::stop(&self.frps, &app)?).unwrap_or(Value::Null)),
+            "frps.restart" => {
+                let cfg = self.config();
+                Ok(serde_json::to_value(FrpsManager::restart(&self.frps, &cfg, &app, self.channels.clone())?).unwrap_or(Value::Null))
+            }
+            "frps.versions" => Ok(self.versions_for("frps", &self.config())),
+            "frps.activate" => {
+                let version = str_param(&params, "version").ok_or_else(|| "缺少版本号".to_string())?;
+                if self.frps.lock().map(|g| g.is_running()).unwrap_or(false) {
+                    FrpsManager::stop(&self.frps, &app)?;
+                }
+                let mut cfg = self.config();
+                if let Ok(mut guard) = self.frps.lock() {
+                    guard.set_active_version(&mut cfg, &version)?;
+                }
+                self.save_config(&cfg)?;
+                Ok(self.versions_for("frps", &cfg))
+            }
+            "frps.remove" => {
+                let version = str_param(&params, "version").ok_or_else(|| "缺少版本号".to_string())?;
+                let mut cfg = self.config();
+                if let Ok(mut guard) = self.frps.lock() {
+                    guard.remove_version(&mut cfg, &version)?;
+                }
+                self.save_config(&cfg)?;
+                Ok(self.versions_for("frps", &cfg))
+            }
+            "frps.channels" => Ok(serde_json::to_value(self.channels.lock().map(|g| g.channels.clone()).unwrap_or_default()).unwrap_or(Value::Null)),
+            "frps.channel.setEnabled" => {
+                let name = str_param(&params, "name").ok_or_else(|| "缺少通道名称".to_string())?;
+                let enabled = bool_param(&params, "enabled", true);
+                let mut store = self.channels.lock().map_err(|_| "通道状态锁失败")?;
+                let mut result = None;
+                for channel in &mut store.channels {
+                    if channel.name == name {
+                        channel.disabled = !enabled;
+                        channel.disabled_at = if enabled { None } else { Some(chrono::Local::now().to_rfc3339()) };
+                        result = Some(channel.clone());
+                    }
+                }
+                let channel = result.ok_or_else(|| "通道不存在".to_string())?;
+                frps::save_channels(&self.paths, &store);
+                drop(store);
+                emit_event(&app, "frps.channels", serde_json::to_value(self.channels.lock().map(|g| g.channels.clone()).unwrap_or_default()).unwrap_or(Value::Null));
+                Ok(serde_json::to_value(channel).unwrap_or(Value::Null))
+            }
+            "frps.channel.detail" => {
+                let name = str_param(&params, "name").ok_or_else(|| "缺少通道名称".to_string())?;
+                let store = self.channels.lock().map_err(|_| "通道状态锁失败")?;
+                let channel = store.channels.iter().find(|c| c.name == name).cloned().ok_or_else(|| "通道不存在".to_string())?;
+                Ok(serde_json::to_value(channel).unwrap_or(Value::Null))
+            }
+            "frps.channel.delete" => {
+                let name = str_param(&params, "name").ok_or_else(|| "缺少通道名称".to_string())?;
+                let mut store = self.channels.lock().map_err(|_| "通道状态锁失败")?;
+                let index = store.channels.iter().position(|c| c.name == name).ok_or_else(|| "通道不存在".to_string())?;
+                if store.channels[index].online {
+                    return Err("通道在线，无法删除；请先在客户端停止该代理".into());
+                }
+                store.channels.remove(index);
+                frps::save_channels(&self.paths, &store);
+                drop(store);
+                emit_event(&app, "frps.channels", serde_json::to_value(self.channels.lock().map(|g| g.channels.clone()).unwrap_or_default()).unwrap_or(Value::Null));
+                Ok(json!({ "ok": true }))
+            }
+            "frps.channel.forceClose" => {
+                let cfg = self.config();
+                if self.frps.lock().map(|g| g.is_running()).unwrap_or(false) {
+                    FrpsManager::restart(&self.frps, &cfg, &app, self.channels.clone())?;
+                }
+                Ok(json!({ "ok": true }))
+            }
+            "frpc.state" => Ok(serde_json::to_value(self.frpc.lock().map(|g| g.state()).unwrap_or_default()).unwrap_or(Value::Null)),
+            "frpc.start" => {
+                let cfg = self.config();
+                Ok(serde_json::to_value(FrpcManager::start(&self.frpc, &cfg, &app)?).unwrap_or(Value::Null))
+            }
+            "frpc.stop" => Ok(serde_json::to_value(FrpcManager::stop(&self.frpc, &app)?).unwrap_or(Value::Null)),
+            "frpc.restart" => {
+                let cfg = self.config();
+                Ok(serde_json::to_value(FrpcManager::restart(&self.frpc, &cfg, &app)?).unwrap_or(Value::Null))
+            }
+            "frpc.versions" => Ok(self.versions_for("frpc", &self.config())),
+            "frpc.activate" => {
+                let version = str_param(&params, "version").ok_or_else(|| "缺少版本号".to_string())?;
+                if self.frpc.lock().map(|g| g.is_running()).unwrap_or(false) {
+                    FrpcManager::stop(&self.frpc, &app)?;
+                }
+                let mut cfg = self.config();
+                if let Ok(mut guard) = self.frpc.lock() {
+                    guard.set_active_version(&mut cfg, &version)?;
+                }
+                self.save_config(&cfg)?;
+                let mut result = self.versions_for("frpc", &cfg);
+                if let Some(obj) = result.as_object_mut() {
+                    obj.insert("state".into(), serde_json::to_value(self.frpc.lock().map(|g| g.state()).unwrap_or_default()).unwrap_or(Value::Null));
+                }
+                Ok(result)
+            }
+            "frpc.remove" => {
+                let version = str_param(&params, "version").ok_or_else(|| "缺少版本号".to_string())?;
+                let mut cfg = self.config();
+                if let Ok(mut guard) = self.frpc.lock() {
+                    guard.remove_version(&mut cfg, &version)?;
+                }
+                self.save_config(&cfg)?;
+                Ok(self.versions_for("frpc", &cfg))
+            }
+            "frpc.import" | "frps.import" => {
+                let target = if method == "frps.import" { "frps" } else { "frpc" };
+                let path = str_param(&params, "path").ok_or_else(|| "NAS 模式请使用上传导入".to_string())?;
+                let imported = release::import_local(&self.paths, std::path::Path::new(&path), target)?;
+                let mut cfg = self.config();
+                if target == "frps" {
+                    if cfg.active_frps_version.as_deref().unwrap_or("").is_empty() {
+                        cfg.active_frps_version = Some(imported.clone());
+                    }
+                } else if cfg.active_version.as_deref().unwrap_or("").is_empty() {
+                    cfg.active_version = Some(imported.clone());
+                }
+                self.save_config(&cfg)?;
+                Ok(json!({ "cancelled": false, "version": imported }))
+            }
+            "frpc.releases" => {
+                let force = bool_param(&params, "force", false);
+                let cfg = self.config();
+                let (releases, cached, fetched_at) = release::get_releases(&self.client, &self.paths, force, &cfg.settings.download_proxy).await?;
+                let latest = releases.iter().find(|r| !r.prerelease).cloned().or_else(|| releases.first().cloned());
+                Ok(json!({ "releases": releases, "cached": cached, "fetchedAt": fetched_at, "latest": latest }))
+            }
+            "frpc.checkUpdate" => {
+                let force = bool_param(&params, "force", true);
+                let target = str_param(&params, "target").unwrap_or_else(|| "frpc".into());
+                let cfg = self.config();
+                let (releases, cached, fetched_at) = release::get_releases(&self.client, &self.paths, force, &cfg.settings.download_proxy).await?;
+                let latest = releases.iter().find(|r| !r.prerelease).cloned().or_else(|| releases.first().cloned());
+                let current = if target == "frps" {
+                    self.frps.lock().ok().and_then(|g| g.active_version(cfg.active_frps_version.as_deref()))
+                } else {
+                    self.frpc.lock().ok().and_then(|g| g.active_version(cfg.active_version.as_deref()))
+                };
+                let has_update = match (&current, &latest) {
+                    (Some(current), Some(latest)) => crate::frpc::compare_versions(&latest.version, current) == std::cmp::Ordering::Greater,
+                    (None, Some(_)) => true,
+                    _ => false,
+                };
+                Ok(json!({
+                    "currentVersion": current,
+                    "latestVersion": latest.as_ref().map(|l| l.version.clone()),
+                    "hasUpdate": has_update,
+                    "latest": latest,
+                    "cached": cached,
+                    "fetchedAt": fetched_at
+                }))
+            }
+            "frpc.download" => {
+                let version = str_param(&params, "version").ok_or_else(|| "缺少版本号".to_string())?;
+                let url = str_param(&params, "url").ok_or_else(|| "缺少下载地址".to_string())?;
+                let size = params.get("size").and_then(Value::as_u64).unwrap_or(0);
+                let token = CancellationToken::new();
+                {
+                    let mut downloads = self.downloads.lock().map_err(|_| "下载状态锁失败")?;
+                    if downloads.contains_key(&version) {
+                        return Err("该版本正在下载中".into());
+                    }
+                    downloads.insert(version.clone(), token.clone());
+                }
+                let cfg = self.config();
+                let result = release::download_and_install(&app, &self.paths, &self.client, &version, &url, size, &cfg.settings.download_proxy, token).await;
+                if let Ok(mut downloads) = self.downloads.lock() {
+                    downloads.remove(&version);
+                }
+                let installed = result?;
+                let mut cfg = self.config();
+                let active = self.frpc.lock().ok().and_then(|g| g.active_version(cfg.active_version.as_deref()));
+                let mut activated = false;
+                if cfg.active_version.as_deref().unwrap_or("").is_empty() || active.is_none() {
+                    cfg.active_version = Some(installed.clone());
+                    self.save_config(&cfg)?;
+                    activated = true;
+                }
+                let frpc_versions = self.versions_for("frpc", &cfg);
+                let frps_versions = self.versions_for("frps", &cfg);
+                Ok(json!({
+                    "version": installed,
+                    "activated": activated,
+                    "activeVersion": frpc_versions.get("activeVersion"),
+                    "installed": frpc_versions.get("installed"),
+                    "activeFrpsVersion": frps_versions.get("activeVersion"),
+                    "installedFrps": frps_versions.get("installed")
+                }))
+            }
+            "frpc.cancelDownload" => {
+                let version = str_param(&params, "version").unwrap_or_default();
+                let mut cancelled = false;
+                if let Ok(downloads) = self.downloads.lock() {
+                    if let Some(token) = downloads.get(&version) {
+                        token.cancel();
+                        cancelled = true;
+                    }
+                }
+                Ok(json!({ "cancelled": cancelled }))
+            }
+            "logs.read" => {
+                let tail = params.get("tail").and_then(Value::as_u64).unwrap_or(300) as usize;
+                let target = str_param(&params, "target").unwrap_or_else(|| "frpc".into());
+                let (lines, path) = if target == "frps" {
+                    (self.frps.lock().map(|g| g.recent_logs(tail)).unwrap_or_default(), self.paths.frps_log_file())
+                } else {
+                    (self.frpc.lock().map(|g| g.recent_logs(tail)).unwrap_or_default(), self.paths.log_file())
+                };
+                Ok(json!({ "path": path.to_string_lossy(), "lines": lines }))
+            }
+            "logs.clear" => {
+                let target = str_param(&params, "target").unwrap_or_else(|| "frpc".into());
+                if target == "frps" {
+                    if let Ok(mut guard) = self.frps.lock() {
+                        guard.clear_logs();
+                    }
+                } else if let Ok(mut guard) = self.frpc.lock() {
+                    guard.clear_logs();
+                }
+                Ok(json!({ "ok": true }))
+            }
+            "logs.open" | "app.openDataDir" | "app.openFolder" => Ok(json!({
+                "ok": true,
+                "path": self.paths.root.to_string_lossy(),
+                "message": "NAS 模式不支持打开本地文件夹"
+            })),
+            "app.update.check" => Ok(json!({
+                "currentVersion": env!("CARGO_PKG_VERSION"),
+                "latestVersion": env!("CARGO_PKG_VERSION"),
+                "hasUpdate": false,
+                "release": null
+            })),
+            "app.update.download" | "app.update.install" => Err("NAS 版本请通过 FPK 升级".into()),
+            "window.minimize" | "window.show" | "window.close" | "window.confirmClose" | "window.cancelClose"
+            | "window.startDrag" | "window.startResize" | "tray.hide" | "tray.showMain" | "tray.quit"
+            | "shell.open" | "clipboard.write" => Ok(json!({ "ok": true })),
+            "window.state" => Ok(json!({ "maximized": false })),
+            _ => Err(format!("NAS 模式不支持方法：{method}")),
+        }
+    }
+}
+
+fn bool_param(params: &Value, key: &str, default: bool) -> bool {
+    params.get(key).and_then(Value::as_bool).unwrap_or(default)
+}
+
+fn str_param(params: &Value, key: &str) -> Option<String> {
+    params.get(key).and_then(Value::as_str).map(|v| v.to_string())
+}
+
+fn validate_proxies(proxies: &[ProxyConfig]) -> Result<(), String> {
+    let name_re = regex::Regex::new(r"^[A-Za-z0-9_.-]+$").unwrap();
+    let allowed = ["tcp", "udp", "http", "https", "stcp", "xtcp", "sudp"];
+    let mut names = std::collections::HashSet::new();
+    for proxy in proxies {
+        if proxy.name.trim().is_empty() {
+            return Err("代理名称不能为空".into());
+        }
+        if !name_re.is_match(&proxy.name) {
+            return Err(format!("代理名称「{}」只能包含字母、数字、下划线、点和短横线", proxy.name));
+        }
+        if !names.insert(proxy.name.to_lowercase()) {
+            return Err(format!("代理名称「{}」重复", proxy.name));
+        }
+        if !allowed.contains(&proxy.proxy_type.as_str()) {
+            return Err(format!("不支持的代理类型：{}", proxy.proxy_type));
+        }
+        if proxy.enabled && proxy.server_addr.trim().is_empty() {
+            return Err(format!("代理「{}」需要填写服务地址", proxy.name));
+        }
+        if proxy.enabled && proxy.server_port == 0 {
+            return Err(format!("代理「{}」的服务端口无效", proxy.name));
+        }
+        if proxy.local_port == 0 {
+            return Err(format!("代理「{}」的本地端口无效", proxy.name));
+        }
+        if matches!(proxy.proxy_type.as_str(), "http" | "https")
+            && proxy.custom_domains.is_empty()
+            && proxy.subdomain.as_deref().map(str::trim).unwrap_or("").is_empty()
+        {
+            return Err(format!("代理「{}」需要填写自定义域名或子域名", proxy.name));
+        }
+    }
+    Ok(())
+}

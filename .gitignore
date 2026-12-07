@@ -5,6 +5,8 @@ web/dist/
 # Rust / Tauri
 src-tauri/target/
 src-tauri/gen/schemas/
+src-server/target/
+nas/build/
 
 # Build output
 dist/

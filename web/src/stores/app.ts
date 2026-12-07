@@ -1,6 +1,6 @@
 import { reactive } from 'vue';
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next';
-import { api, on } from '@/api/bridge';
+import { api, isHttpMode, on } from '@/api/bridge';
 import type {
   AppInfo,
   AppSettings,
@@ -592,7 +592,6 @@ export async function downloadAppUpdate() {
   try {
     const result = await api.downloadAppUpdate(asset, release.version);
     state.appUpdatePath = result.path;
-    MessagePlugin.success(`FrpUI v${release.version} 更新包已下载`);
     const dialog = DialogPlugin.confirm({
       header: '安装更新',
       body: `FrpUI v${release.version} 已下载完成，重启后自动完成安装。是否立即重启？`,
@@ -694,6 +693,15 @@ export async function removeVersion(version: string) {
 
 export async function importLocalFrpc() {
   try {
+    const uploaded = await api.uploadImport('frpc');
+    if (uploaded) {
+      state.installed = uploaded.installed;
+      state.activeVersion = uploaded.activeVersion;
+      MessagePlugin.success(`已导入 frpc v${uploaded.version}`);
+      return;
+    }
+    if (isHttpMode) return;
+
     const result = await api.importLocal();
     if (result.cancelled) return;
     state.installed = result.installed;

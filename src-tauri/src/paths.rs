@@ -8,10 +8,15 @@ pub struct AppPaths {
 
 impl AppPaths {
     pub fn new() -> Self {
-        let root = dirs::data_local_dir()
-            .or_else(dirs::home_dir)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("FrpUI");
+        let root = std::env::var_os("FRPUI_DATA_DIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                dirs::data_local_dir()
+                    .or_else(dirs::home_dir)
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("FrpUI")
+            });
         let paths = Self { root };
         for dir in [
             paths.root.clone(),
@@ -83,7 +88,8 @@ impl AppPaths {
     }
 
     pub fn version_exe(&self, version: &str) -> PathBuf {
-        self.version_dir(version).join("frpc.exe")
+        let name = if cfg!(windows) { "frpc.exe" } else { "frpc" };
+        self.version_dir(version).join(name)
     }
 
     pub fn frps_version_dir(&self, version: &str) -> PathBuf {
@@ -91,7 +97,8 @@ impl AppPaths {
     }
 
     pub fn frps_version_exe(&self, version: &str) -> PathBuf {
-        self.frps_version_dir(version).join("frps.exe")
+        let name = if cfg!(windows) { "frps.exe" } else { "frps" };
+        self.frps_version_dir(version).join(name)
     }
 }
 

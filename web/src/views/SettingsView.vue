@@ -27,7 +27,7 @@ import {
   updateSettings,
   updateModes
 } from '@/stores/app';
-import { api } from '@/api/bridge';
+import { api, isHttpMode } from '@/api/bridge';
 import { compareVersions, errorMessage, shortPath } from '@/utils/format';
 import type { FrpcRelease, InstalledVersion } from '@/types';
 
@@ -158,6 +158,15 @@ async function activateFrpsVersion(version: string) {
 
 async function importFrps() {
   try {
+    const uploaded = await api.uploadImport('frps');
+    if (uploaded) {
+      state.installedFrps = uploaded.installed;
+      state.activeFrpsVersion = uploaded.activeVersion;
+      MessagePlugin.success(`frps v${uploaded.version} 已导入`);
+      return;
+    }
+    if (isHttpMode) return;
+
     const result = await api.frpsImport();
     if (!result.cancelled) {
       const versions = await api.frpsVersions();

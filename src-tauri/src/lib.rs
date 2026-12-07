@@ -4,6 +4,7 @@ mod frpc;
 mod frps;
 mod models;
 mod paths;
+mod process;
 mod release;
 mod self_update;
 

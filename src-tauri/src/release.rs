@@ -1,15 +1,16 @@
-use crate::events::emit_event;
+use crate::events::{emit_event, AppHandle};
 use crate::frpc::{compare_versions, guess_version_from_filename, normalize_version, probe_version};
 use crate::models::{DownloadProgress, FrpcRelease, ReleaseCache};
 use crate::paths::{sanitize_version, AppPaths};
 use futures_util::StreamExt;
 use reqwest::Client;
 use serde_json::Value;
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use tauri::AppHandle;
 use tokio::io::AsyncWriteExt;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 const RELEASES_API: &str = "https://api.github.com/repos/fatedier/frp/releases?per_page=60";
 const CACHE_TTL_SECS: i64 = 600;
@@ -134,10 +135,9 @@ pub async fn get_releases(
                         .get("name")
                         .and_then(Value::as_str)
                         .unwrap_or_default();
-                    if !name.to_lowercase().contains("windows")
-                        || !name.to_lowercase().ends_with(".zip")
-                        || !name.to_lowercase().contains("amd64")
-                    {
+                    let (marker, ext) = platform_marker();
+                    let lower = name.to_lowercase();
+                    if !lower.contains(marker) || !lower.ends_with(ext) {
                         continue;
                     }
                     found = Some(FrpcRelease {
@@ -185,7 +185,7 @@ pub async fn get_releases(
         if let Some(cache) = read_cache(paths) {
             return Ok((cache.releases, true, cache.fetched_at));
         }
-        return Err("未获取到适用于 Windows x64 的 frp 发布包".into());
+        return Err("未获取到适用于当前平台的 frp 发布包".into());
     }
 
     releases.sort_by(|a, b| compare_versions(&b.version, &a.version));
@@ -244,7 +244,12 @@ pub async fn download_and_install(
     let url = build_url(url, mirror);
     let zip_path = paths
         .temp_dir()
-        .join(format!("frp_{}_{}.zip", clean, crate::frpc::now_millis()));
+        .join(format!(
+            "frp_{}_{}{}",
+            clean,
+            crate::frpc::now_millis(),
+            platform_marker().1
+        ));
     let extract_dir = paths
         .temp_dir()
         .join(format!("extract_{}", crate::frpc::now_millis()));
@@ -322,27 +327,31 @@ pub async fn download_and_install(
         let zip_path_clone = zip_path.clone();
         let extract_dir_clone = extract_dir.clone();
         tokio::task::spawn_blocking(move || -> Result<(), String> {
-            extract_zip(&zip_path_clone, &extract_dir_clone)
+            extract_archive(&zip_path_clone, &extract_dir_clone)
         })
         .await
         .map_err(|e| format!("解压失败：{e}"))??;
 
-        let frpc = find_file(&extract_dir, "frpc.exe");
-        let frps = find_file(&extract_dir, "frps.exe");
+        let frpc_name = binary_name("frpc");
+        let frps_name = binary_name("frps");
+        let frpc = find_file(&extract_dir, &frpc_name);
+        let frps = find_file(&extract_dir, &frps_name);
         if frpc.is_none() && frps.is_none() {
-            return Err("下载包中未找到 frpc.exe 或 frps.exe".to_string());
+            return Err(format!("下载包中未找到 {frpc_name} 或 {frps_name}"));
         }
         let target_dir = paths.version_dir(&clean);
         fs::create_dir_all(&target_dir).map_err(|e| format!("创建版本目录失败：{e}"))?;
         if let Some(frpc) = frpc {
-            fs::copy(&frpc, target_dir.join("frpc.exe"))
-                .map_err(|e| format!("安装 frpc.exe 失败：{e}"))?;
+            let dest = target_dir.join(&frpc_name);
+            fs::copy(&frpc, &dest).map_err(|e| format!("安装 {frpc_name} 失败：{e}"))?;
+            make_executable(&dest);
         }
         let frps_target_dir = paths.frps_version_dir(&clean);
         fs::create_dir_all(&frps_target_dir).map_err(|e| format!("创建版本目录失败：{e}"))?;
         if let Some(frps) = frps {
-            fs::copy(&frps, frps_target_dir.join("frps.exe"))
-                .map_err(|e| format!("安装 frps.exe 失败：{e}"))?;
+            let dest = frps_target_dir.join(&frps_name);
+            fs::copy(&frps, &dest).map_err(|e| format!("安装 {frps_name} 失败：{e}"))?;
+            make_executable(&dest);
         }
         if let Some(license) = find_file(&extract_dir, "LICENSE") {
             let _ = fs::copy(&license, target_dir.join("LICENSE"));
@@ -378,6 +387,54 @@ pub async fn download_and_install(
     let _ = fs::remove_file(&zip_path);
     let _ = fs::remove_dir_all(&extract_dir);
     result
+}
+
+fn platform_marker() -> (&'static str, &'static str) {
+    if cfg!(target_os = "windows") {
+        ("windows_amd64", ".zip")
+    } else if cfg!(target_arch = "aarch64") {
+        ("linux_arm64", ".tar.gz")
+    } else {
+        ("linux_amd64", ".tar.gz")
+    }
+}
+
+fn binary_name(name: &str) -> String {
+    if cfg!(target_os = "windows") {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    }
+}
+
+fn make_executable(path: &Path) {
+    #[cfg(unix)]
+    {
+        if let Ok(meta) = fs::metadata(path) {
+            let mut permissions = meta.permissions();
+            permissions.set_mode(0o755);
+            let _ = fs::set_permissions(path, permissions);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+pub(crate) fn extract_archive(archive: &Path, target: &Path) -> Result<(), String> {
+    let name = archive
+        .file_name()
+        .map(|v| v.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+        fs::create_dir_all(target).map_err(|e| format!("创建解压目录失败：{e}"))?;
+        let file = File::open(archive).map_err(|e| format!("打开压缩包失败：{e}"))?;
+        let decoder = flate2::read::GzDecoder::new(file);
+        let mut tar = tar::Archive::new(decoder);
+        tar.unpack(target).map_err(|e| format!("解压 tar.gz 失败：{e}"))?;
+        Ok(())
+    } else {
+        extract_zip(archive, target)
+    }
 }
 
 pub(crate) fn extract_zip(zip_path: &Path, target: &Path) -> Result<(), String> {
@@ -420,7 +477,9 @@ pub(crate) fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
 }
 
 pub fn import_local(paths: &AppPaths, file_path: &Path, target: &str) -> Result<String, String> {
-    let target_exe = if target == "frps" { "frps.exe" } else { "frpc.exe" };
+    let target_name = binary_name(target);
+    let frpc_name = binary_name("frpc");
+    let frps_name = binary_name("frps");
     if !file_path.exists() {
         return Err("文件不存在".into());
     }
@@ -428,27 +487,27 @@ pub fn import_local(paths: &AppPaths, file_path: &Path, target: &str) -> Result<
         .extension()
         .map(|v| v.to_string_lossy().to_lowercase())
         .unwrap_or_default();
+    let is_archive = ext == "zip" || ext == "tar.gz" || ext == "tgz";
     let extract_dir = paths
         .temp_dir()
         .join(format!("import_{}", crate::frpc::now_millis()));
     let result = (|| {
-        let exe = if ext == "zip" {
-            extract_zip(file_path, &extract_dir)?;
-            find_file(&extract_dir, target_exe)
-                .ok_or_else(|| format!("压缩包中未找到 {target_exe}"))?
-        } else if ext == "exe" {
+        let exe = if is_archive {
+            extract_archive(file_path, &extract_dir)?;
+            find_file(&extract_dir, &target_name)
+                .ok_or_else(|| format!("压缩包中未找到 {target_name}"))?
+        } else {
             let name = file_path
                 .file_name()
                 .map(|v| v.to_string_lossy().to_lowercase())
                 .unwrap_or_default();
             if !name.contains(target) {
-                return Err(format!("请选择 {target_exe} 文件或包含该文件的 zip 压缩包"));
+                return Err(format!(
+                    "请选择 {target_name} 文件或包含该文件的 zip/tar.gz 压缩包"
+                ));
             }
             file_path.to_path_buf()
-        } else {
-            return Err(format!("仅支持导入 {target_exe} 或包含该文件的 zip 压缩包"));
         };
-
         let version = probe_version(&exe)
             .map(|v| sanitize_version(&v))
             .or_else(|| {
@@ -459,25 +518,35 @@ pub fn import_local(paths: &AppPaths, file_path: &Path, target: &str) -> Result<
                         .unwrap_or_default(),
                 )
             })
-            .unwrap_or_else(|| format!("custom-{}", chrono::Local::now().format("%Y%m%d%H%M%S")));
-
+            .unwrap_or_else(|| {
+                format!(
+                    "custom-{}",
+                    chrono::Local::now().format("%Y%m%d%H%M%S")
+                )
+            });
         let target_dir = paths.version_dir(&version);
         fs::create_dir_all(&target_dir).map_err(|e| format!("创建版本目录失败：{e}"))?;
         let frps_dir = paths.frps_version_dir(&version);
         fs::create_dir_all(&frps_dir).map_err(|e| format!("创建版本目录失败：{e}"))?;
-        if ext == "zip" {
-            if let Some(frpc) = find_file(&extract_dir, "frpc.exe") {
-                let _ = fs::copy(frpc, target_dir.join("frpc.exe"));
+        if is_archive {
+            if let Some(frpc) = find_file(&extract_dir, &frpc_name) {
+                let dest = target_dir.join(&frpc_name);
+                fs::copy(frpc, &dest).map_err(|e| format!("复制 {frpc_name} 失败：{e}"))?;
+                make_executable(&dest);
             }
-            if let Some(frps) = find_file(&extract_dir, "frps.exe") {
-                let _ = fs::copy(frps, frps_dir.join("frps.exe"));
+            if let Some(frps) = find_file(&extract_dir, &frps_name) {
+                let dest = frps_dir.join(&frps_name);
+                fs::copy(frps, &dest).map_err(|e| format!("复制 {frps_name} 失败：{e}"))?;
+                make_executable(&dest);
             }
         } else if target == "frps" {
-            fs::copy(&exe, frps_dir.join("frps.exe"))
-                .map_err(|e| format!("复制 frps.exe 失败：{e}"))?;
+            let dest = frps_dir.join(&frps_name);
+            fs::copy(&exe, &dest).map_err(|e| format!("复制 {frps_name} 失败：{e}"))?;
+            make_executable(&dest);
         } else {
-            fs::copy(&exe, target_dir.join("frpc.exe"))
-                .map_err(|e| format!("复制 frpc.exe 失败：{e}"))?;
+            let dest = target_dir.join(&frpc_name);
+            fs::copy(&exe, &dest).map_err(|e| format!("复制 {frpc_name} 失败：{e}"))?;
+            make_executable(&dest);
         }
         Ok::<String, String>(version)
     })();
