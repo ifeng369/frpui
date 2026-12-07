@@ -297,7 +297,11 @@ export async function updateProxies(
 
 export async function toggleProxy(proxy: ProxyConfig, enabled: boolean) {
   const next = state.proxies.map((p) => (p.id === proxy.id ? { ...p, enabled } : p));
-  await updateProxies(next, { restart: true });
+  const saved = await updateProxies(next, { restart: true });
+  // 启用代理时若 frpc 客户端未运行，则同步启动，避免只保存配置却不生效。
+  if (saved && enabled && !state.frpc.running) {
+    await startFrpc();
+  }
 }
 
 export async function updateSettings(patch: Partial<AppSettings>) {
@@ -372,7 +376,6 @@ export async function startFrps() {
     await saveFrps(false);
     await ensureFrpsInstalled();
     state.frpsState = await api.frpsStart();
-    MessagePlugin.success('frps 已启动');
   } catch (error) {
     MessagePlugin.error({ content: errorMessage(error), duration: 6000 });
   } finally {
@@ -385,7 +388,6 @@ export async function stopFrps() {
   state.busy.stop = true;
   try {
     state.frpsState = await api.frpsStop();
-    MessagePlugin.success('frps 已停止');
   } catch (error) {
     MessagePlugin.error(errorMessage(error));
   } finally {
@@ -399,7 +401,6 @@ export async function restartFrps() {
   try {
     await saveFrps(false);
     state.frpsState = await api.frpsRestart();
-    MessagePlugin.success('frps 已重启');
   } catch (error) {
     MessagePlugin.error(errorMessage(error));
   } finally {
@@ -465,7 +466,6 @@ export async function startFrpc() {
     await persist(false);
     await ensureFrpcInstalled();
     state.frpc = await api.start();
-    MessagePlugin.success('frpc 已启动');
   } catch (error) {
     MessagePlugin.error({ content: errorMessage(error), duration: 6000 });
   } finally {
@@ -478,7 +478,6 @@ export async function stopFrpc() {
   state.busy.stop = true;
   try {
     state.frpc = await api.stop();
-    MessagePlugin.success('frpc 已停止');
   } catch (error) {
     MessagePlugin.error({ content: errorMessage(error), duration: 6000 });
   } finally {
@@ -492,7 +491,6 @@ export async function restartFrpc() {
   try {
     await persist(false);
     state.frpc = await api.restart();
-    MessagePlugin.success('frpc 已重启');
   } catch (error) {
     MessagePlugin.error({ content: errorMessage(error), duration: 6000 });
   } finally {
