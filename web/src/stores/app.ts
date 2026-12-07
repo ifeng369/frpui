@@ -626,26 +626,48 @@ export async function downloadAppUpdate() {
 
 let appUpdateInstalling = false;
 
+async function waitForNasUpdate(target: string) {
+  const start = Date.now();
+  while (Date.now() - start < 180000) {
+    await new Promise((resolve) => window.setTimeout(resolve, 3000));
+    try {
+      const info = await api.info();
+      if (!target || compareVersions(info.version, target) >= 0) {
+        window.location.reload();
+        return;
+      }
+    } catch {
+      /* service is restarting */
+    }
+  }
+  MessagePlugin.warning({ content: '更新超时，请点击「更新日志」查看原因', duration: 8000 });
+}
+
 export async function installAppUpdate() {
   if (!state.appUpdatePath) {
-    MessagePlugin.warning('请先下载更新包');
+    MessagePlugin.warning('请先下载新版本');
     return;
   }
   if (appUpdateInstalling) return;
   appUpdateInstalling = true;
   MessagePlugin.info({
-    content: isHttpMode ? '正在安装更新，页面可能短暂断开…' : '正在重启并安装更新…',
+    content: isHttpMode ? '正在安装更新，页面可能短暂断开…' : '正在重启并安装更新。',
     duration: 3000
   });
   try {
     await api.installAppUpdate(state.appUpdatePath);
     if (isHttpMode) {
-      window.setTimeout(() => window.location.reload(), 2500);
+      const target = state.appUpdate?.latestVersion ?? '';
+      MessagePlugin.info({ content: '更新程序已启动，等待服务重启…', duration: 4000 });
+      void waitForNasUpdate(target).finally(() => {
+        appUpdateInstalling = false;
+      });
+      return;
     }
   } catch (error) {
     MessagePlugin.error({ content: `安装更新失败：${errorMessage(error)}`, duration: 6000 });
   } finally {
-    appUpdateInstalling = false;
+    if (!isHttpMode) appUpdateInstalling = false;
   }
 }
 

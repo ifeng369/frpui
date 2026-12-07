@@ -24,6 +24,32 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_BUFFERED_LINES: usize = 3000;
+pub(crate) const LOG_MAX_BYTES: u64 = 1024 * 1024;
+pub(crate) const LOG_MAX_FILES: usize = 5;
+
+pub(crate) fn rotate_log_if_needed(log_file: &std::path::Path) {
+    let _ = fs::remove_file(log_file.with_extension("log.old"));
+    let Ok(meta) = fs::metadata(log_file) else {
+        return;
+    };
+    if meta.len() < LOG_MAX_BYTES {
+        return;
+    }
+    let stem = log_file
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("frp");
+    let ext = log_file
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("log");
+    let history = |index: usize| log_file.with_file_name(format!("{stem}.{index}.{ext}"));
+    let _ = fs::remove_file(history(LOG_MAX_FILES - 1));
+    for index in (1..LOG_MAX_FILES - 1).rev() {
+        let _ = fs::rename(history(index), history(index + 1));
+    }
+    let _ = fs::rename(log_file, history(1));
+}
 
 fn number_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -182,9 +208,7 @@ impl Drop for FrpcManager {
 impl FrpcManager {
     pub fn new(paths: AppPaths) -> Self {
         let log_file = paths.log_file();
-        if file_size(&log_file) > 5 * 1024 * 1024 {
-            let _ = fs::rename(&log_file, log_file.with_extension("log.old"));
-        }
+        rotate_log_if_needed(&log_file);
         Self {
             paths,
             instances: Vec::new(),
@@ -322,6 +346,7 @@ impl FrpcManager {
         if let Some(parent) = log_file.parent() {
             let _ = fs::create_dir_all(parent);
         }
+        rotate_log_if_needed(&log_file);
         if let Ok(mut file) = fs::OpenOptions::new()
             .create(true)
             .append(true)

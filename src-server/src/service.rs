@@ -748,7 +748,9 @@ fn install_fpk(paths: &AppPaths, path: &std::path::Path) -> Result<(), String> {
     );
     #[cfg(unix)]
     {
+        use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};
+
         let candidates = [
             "/usr/bin/appcenter-cli",
             "/usr/local/bin/appcenter-cli",
@@ -760,57 +762,78 @@ fn install_fpk(paths: &AppPaths, path: &std::path::Path) -> Result<(), String> {
             .find(|candidate| std::path::Path::new(candidate).exists())
             .copied()
             .unwrap_or("appcenter-cli");
-        append_update_log(paths, &format!("执行命令：{} install-fpk {}", cli, path.display()));
-
-        let output = match Command::new(cli)
-            .arg("install-fpk")
-            .arg(path)
-            .stdin(Stdio::null())
-            .output()
-        {
-            Ok(output) => output,
-            Err(e) => {
-                let message = format!("启动 appcenter-cli 失败：{e}");
-                append_update_log(paths, &message);
-                return Err(message);
-            }
-        };
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stamp = chrono::Local::now().format("%Y%m%d%H%M%S");
+        let script_path = std::env::temp_dir().join(format!("frpui-update-{stamp}.sh"));
+        let backup_path = std::env::temp_dir().join(format!("frpui-config-{stamp}.json"));
+        let data_dir = paths.root.to_string_lossy().to_string();
+        let data_log = update_log_path(paths).to_string_lossy().to_string();
+        let fpk = path.to_string_lossy().to_string();
+        let script = format!(
+            r#"#!/bin/sh
+LOG="/var/log/frpui-update.log"
+DATA_LOG="{data_log}"
+DATA="{data_dir}"
+FPK="{fpk}"
+CLI="{cli}"
+BACKUP="{backup_path}"
+mkdir -p "$(dirname "$DATA_LOG")" 2>/dev/null
+log() {{ echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG" 2>/dev/null; echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$DATA_LOG" 2>/dev/null; }}
+log "===== update helper start pid $$ ====="
+log "fpk: $FPK"
+log "data: $DATA"
+if [ -f "$DATA/config.json" ]; then cp "$DATA/config.json" "$BACKUP" 2>/dev/null && log "config backup ok"; fi
+"$CLI" stop frpui >> "$LOG" 2>&1; log "stop exit=$?"
+"$CLI" uninstall frpui >> "$LOG" 2>&1; log "uninstall exit=$?"
+"$CLI" install-fpk "$FPK" >> "$LOG" 2>&1; log "install-fpk exit=$?"
+"$CLI" start frpui >> "$LOG" 2>&1; log "start exit=$?"
+if [ ! -f "$DATA/config.json" ] && [ -f "$BACKUP" ]; then
+  mkdir -p "$DATA"
+  cp "$BACKUP" "$DATA/config.json" 2>/dev/null && log "config restored"
+fi
+rm -f "$BACKUP"
+for i in $(seq 1 60); do
+  if curl -fsS --max-time 2 http://127.0.0.1:7979/api/health >/dev/null 2>&1; then log "service healthy"; break; fi
+  sleep 1
+done
+rm -f "$FPK"
+log "===== update helper done ====="
+"#,
+            data_log = data_log,
+            data_dir = data_dir,
+            fpk = fpk,
+            cli = cli,
+            backup_path = backup_path.display(),
+        );
+        std::fs::write(&script_path, script).map_err(|e| format!("写入更新脚本失败：{e}"))?;
+        let _ = std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o700));
         append_update_log(
             paths,
             &format!(
-                "appcenter-cli 退出码：{:?}\nstdout：\n{}\nstderr：\n{}",
-                output.status.code(),
-                if stdout.is_empty() { "(空)" } else { &stdout },
-                if stderr.is_empty() { "(空)" } else { &stderr }
+                "更新方式：卸载旧版本后重新安装（保留数据目录）\n脚本：{}\n命令：{} uninstall frpui && {} install-fpk {}",
+                script_path.display(),
+                cli,
+                cli,
+                path.display()
             ),
         );
-
-        if let Ok(list) = Command::new(cli).arg("list").stdin(Stdio::null()).output() {
-            let list_text = String::from_utf8_lossy(&list.stdout).trim().to_string();
-            append_update_log(
-                paths,
-                &format!(
-                    "appcenter-cli list 退出码：{:?}\n{}",
-                    list.status.code(),
-                    if list_text.is_empty() { "(空)" } else { &list_text }
-                ),
-            );
+        let child = Command::new("setsid")
+            .arg("/bin/sh")
+            .arg(&script_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        match child {
+            Ok(child) => {
+                append_update_log(paths, &format!("更新脚本已启动：PID {}", child.id()));
+                Ok(())
+            }
+            Err(e) => {
+                let message = format!("启动更新脚本失败：{e}");
+                append_update_log(paths, &message);
+                Err(message)
+            }
         }
-
-        if output.status.success() {
-            append_update_log(paths, "安装命令执行完成");
-            return Ok(());
-        }
-        let detail = if !stderr.is_empty() { stderr } else { stdout };
-        let message = format!(
-            "安装失败：appcenter-cli 退出码 {:?}，{}",
-            output.status.code(),
-            if detail.is_empty() { "无输出" } else { &detail }
-        );
-        append_update_log(paths, &message);
-        Err(message)
     }
     #[cfg(not(unix))]
     {

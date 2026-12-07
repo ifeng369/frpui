@@ -1,6 +1,7 @@
 use crate::events::{emit_event, AppHandle};
 use crate::frpc::{
     attach_child_job, close_job, compare_versions, is_parsable, now_millis,
+    rotate_log_if_needed,
 };
 use crate::models::{AppConfig, ChannelStore, FrpcState, FrpsChannel, InstalledVersion, LogLine};
 use crate::paths::{file_size, sanitize_version, AppPaths};
@@ -114,9 +115,7 @@ fn random_secret() -> String {
 impl FrpsManager {
     pub fn new(paths: AppPaths) -> Self {
         let log_file = paths.frps_log_file();
-        if file_size(&log_file) > 5 * 1024 * 1024 {
-            let _ = fs::rename(&log_file, log_file.with_extension("log.old"));
-        }
+        rotate_log_if_needed(&log_file);
         Self {
             paths,
             child: None,
@@ -255,6 +254,7 @@ impl FrpsManager {
         if let Some(parent) = log_file.parent() {
             let _ = fs::create_dir_all(parent);
         }
+        rotate_log_if_needed(&log_file);
         if let Ok(mut file) = fs::OpenOptions::new()
             .create(true)
             .append(true)
