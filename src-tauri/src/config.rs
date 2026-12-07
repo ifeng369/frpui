@@ -131,16 +131,16 @@ pub fn normalize(cfg: &mut AppConfig) {
         cfg.settings.auto_start_frpc = enabled;
         cfg.settings.auto_start_frps = enabled;
     }
-    if cfg.window.size_version < 5 {
-        cfg.window.width = 900;
-        cfg.window.height = 630;
-        cfg.window.size_version = 5;
+    if cfg.window.size_version < 6 {
+        cfg.window.width = 1000;
+        cfg.window.height = 650;
+        cfg.window.size_version = 6;
     }
-    if cfg.window.width < 860 || cfg.window.width > 900 {
-        cfg.window.width = 900;
+    if cfg.window.width != 1000 {
+        cfg.window.width = 1000;
     }
-    if cfg.window.height < 590 || cfg.window.height > 630 {
-        cfg.window.height = 630;
+    if cfg.window.height != 650 {
+        cfg.window.height = 650;
     }
     if cfg.window.dpi == 0 {
         cfg.window.dpi = 96;
