@@ -24,14 +24,14 @@
       "maintainer": "ifeng369",
       "maintainer_url": "https://github.com/ifeng369",
       "releases": {
-        "1.0.26": {
-          "updated_at": "2026-12-07T05:42:15.482Z",
-          "changelog": "FrpUI v1.0.26",
+        "1.0.27": {
+          "updated_at": "2026-12-07T05:49:48.278Z",
+          "changelog": "fix: fix NAS downloads and FnDepot release metadata",
           "packages": {
             "x86": {
-              "download_url": "https://github.com/ifeng369/frpui/releases/download/v1.0.26/FrpUI-nas-1.0.26-amd64.fpk",
-              "sha256": "bb4d31882763835ac59a89cfb6e12f2dbe17db26fdd9dfb1f81cba7a12c08a3b",
-              "size": 17927880
+              "download_url": "https://github.com/ifeng369/frpui/releases/download/v1.0.27/FrpUI-nas-1.0.27-amd64.fpk",
+              "sha256": "9ad81982bf0c53c64932ade9a6caf3233b513e4be4b23f4c8118671bd72c7c8c",
+              "size": 17943253
             }
           }
         }
