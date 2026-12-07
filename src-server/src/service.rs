@@ -665,10 +665,23 @@ fn validate_proxies(proxies: &[ProxyConfig]) -> Result<(), String> {
 }
 
 fn current_version() -> String {
-    std::env::var("FRPUI_VERSION")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+    if let Ok(value) = std::env::var("FRPUI_VERSION") {
+        let value = value.trim();
+        if !value.is_empty() {
+            return value.to_string();
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if let Ok(value) = std::fs::read_to_string(dir.join("version")) {
+                let value = value.trim();
+                if !value.is_empty() {
+                    return value.to_string();
+                }
+            }
+        }
+    }
+    env!("CARGO_PKG_VERSION").to_string()
 }
 
 fn install_fpk(path: &std::path::Path) -> Result<(), String> {

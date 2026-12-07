@@ -6,7 +6,10 @@ VAR_DIR="${TRIM_PKGVAR:-${APP_DIR}/var}"
 SOCKET="${APP_DIR}/app.sock"
 PIDFILE="${VAR_DIR}/frpui.pid"
 HEALTH_BIND="127.0.0.1:7979"
-FRPUI_VERSION="$(grep '^version=' "${APP_DIR}/manifest" | head -n 1 | cut -d= -f2)"
+FRPUI_VERSION="$(cat "${APP_DIR}/bin/version" 2>/dev/null || true)"
+if [ -z "${FRPUI_VERSION}" ]; then
+  FRPUI_VERSION="$(grep '^version=' "${APP_DIR}/manifest" 2>/dev/null | head -n 1 | cut -d= -f2)"
+fi
 export FRPUI_VERSION
 
 mkdir -p "${VAR_DIR}" "${VAR_DIR}/logs" "${VAR_DIR}/cache" "${VAR_DIR}/tmp"

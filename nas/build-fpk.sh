@@ -36,6 +36,7 @@ mkdir -p "${STAGE}/app/bin"
 cp "${ROOT}/src-server/target/release/frpui-server" "${STAGE}/app/bin/frpui-server"
 cp "${FRP_DIR}/frpc" "${STAGE}/app/bin/frpc"
 cp "${FRP_DIR}/frps" "${STAGE}/app/bin/frps"
+printf '%s\n' "${VERSION}" > "${STAGE}/app/bin/version"
 chmod +x "${STAGE}/app/bin/"* "${STAGE}/cmd/"*
 
 if [ -n "${VERSION}" ]; then
