@@ -869,23 +869,28 @@ if [ -f /var/apps/frpui/manifest ]; then
   log "installed version=$(grep '^version' /var/apps/frpui/manifest | head -n 1 | cut -d= -f2)"
 fi
 STARTED=0
-for i in $(seq 1 15); do
+sleep 5
+for attempt in $(seq 1 6); do
   HEALTH_PORT="$(cat "$DATA/health.port" 2>/dev/null || true)"
   if [ -n "$HEALTH_PORT" ] && curl -fsS --max-time 2 "http://127.0.0.1:$HEALTH_PORT/api/health" >/dev/null 2>&1; then
     log "auto-start healthy"
     STARTED=1
     break
   fi
-  sleep 1
+  "$CLI" start frpui >> "$LOG" 2>&1; log "start attempt=$attempt exit=$?"
+  for i in $(seq 1 12); do
+    HEALTH_PORT="$(cat "$DATA/health.port" 2>/dev/null || true)"
+    if [ -n "$HEALTH_PORT" ] && curl -fsS --max-time 2 "http://127.0.0.1:$HEALTH_PORT/api/health" >/dev/null 2>&1; then
+      log "service healthy on attempt $attempt"
+      STARTED=1
+      break
+    fi
+    sleep 1
+  done
+  if [ "$STARTED" = "1" ]; then break; fi
+  sleep 3
 done
-if [ "$STARTED" = "0" ]; then
-  "$CLI" start frpui >> "$LOG" 2>&1; log "start exit=$?"
-fi
-for i in $(seq 1 60); do
-  HEALTH_PORT="$(cat "$DATA/health.port" 2>/dev/null || true)"
-  if [ -n "$HEALTH_PORT" ] && curl -fsS --max-time 2 "http://127.0.0.1:$HEALTH_PORT/api/health" >/dev/null 2>&1; then log "service healthy"; break; fi
-  sleep 1
-done
+if [ "$STARTED" = "0" ]; then log "service did not become healthy after retries"; fi
 rm -f "$FPK"
 log "===== update helper done ====="
 "#,
