@@ -60,7 +60,10 @@ start() {
   fi
   if command -v flock >/dev/null 2>&1; then
     exec 9>"${VAR_DIR}/start.lock"
-    flock 9
+    if ! flock -w 20 9; then
+      echo "FrpUI start lock timeout" >&2
+      return 1
+    fi
   fi
   if running || healthy; then
     return 0
@@ -73,7 +76,7 @@ start() {
   FRPUI_GATEWAY_PREFIX="/app/frpui" \
   FRPUI_HEALTH_BIND="${HEALTH_BIND}" \
   FRPUI_HEALTH_PORT_FILE="${HEALTH_PORT_FILE}" \
-  "${APP_DIR}/bin/frpui-server" >>"${VAR_DIR}/server.log" 2>&1 &
+  "${APP_DIR}/bin/frpui-server" >>"${VAR_DIR}/server.log" 2>&1 9>&- &
   echo $! >"${PIDFILE}"
   i=0
   while [ "${i}" -lt 50 ]; do
@@ -105,6 +108,8 @@ stop() {
   if kill -0 "${PID}" 2>/dev/null; then
     kill -KILL "${PID}" 2>/dev/null || true
   fi
+  pkill -f "${VAR_DIR}/frpc" 2>/dev/null || true
+  pkill -f "${VAR_DIR}/frps" 2>/dev/null || true
   rm -f "${SOCKET}" "${PIDFILE}" "${HEALTH_PORT_FILE}"
 }
 
