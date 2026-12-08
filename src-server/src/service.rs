@@ -854,10 +854,6 @@ if [ "$UNINSTALL_STATUS" = "Installed" ]; then
   rm -f "$FPK"
   exit 1
 fi
-"$CLI" install-fpk "$FPK" >> "$LOG" 2>&1; log "install-fpk exit=$?"
-if [ -f /var/apps/frpui/manifest ]; then
-  log "installed version=$(grep '^version' /var/apps/frpui/manifest | head -n 1 | cut -d= -f2)"
-fi
 if [ -d "$DATA_BACKUP" ]; then
   mkdir -p "$DATA"
   cp -a "$DATA_BACKUP/." "$DATA/" 2>/dev/null && log "data restored"
@@ -868,7 +864,23 @@ if [ ! -f "$DATA/config.json" ] && [ -f "$BACKUP" ]; then
   cp "$BACKUP" "$DATA/config.json" 2>/dev/null && log "config restored"
 fi
 rm -f "$BACKUP" "$DATA/health.port" "$DATA/frpui.pid"
-"$CLI" start frpui >> "$LOG" 2>&1; log "start exit=$?"
+"$CLI" install-fpk "$FPK" >> "$LOG" 2>&1; log "install-fpk exit=$?"
+if [ -f /var/apps/frpui/manifest ]; then
+  log "installed version=$(grep '^version' /var/apps/frpui/manifest | head -n 1 | cut -d= -f2)"
+fi
+STARTED=0
+for i in $(seq 1 15); do
+  HEALTH_PORT="$(cat "$DATA/health.port" 2>/dev/null || true)"
+  if [ -n "$HEALTH_PORT" ] && curl -fsS --max-time 2 "http://127.0.0.1:$HEALTH_PORT/api/health" >/dev/null 2>&1; then
+    log "auto-start healthy"
+    STARTED=1
+    break
+  fi
+  sleep 1
+done
+if [ "$STARTED" = "0" ]; then
+  "$CLI" start frpui >> "$LOG" 2>&1; log "start exit=$?"
+fi
 for i in $(seq 1 60); do
   HEALTH_PORT="$(cat "$DATA/health.port" 2>/dev/null || true)"
   if [ -n "$HEALTH_PORT" ] && curl -fsS --max-time 2 "http://127.0.0.1:$HEALTH_PORT/api/health" >/dev/null 2>&1; then log "service healthy"; break; fi
