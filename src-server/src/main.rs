@@ -174,6 +174,7 @@ fn is_write_method(method: &str) -> bool {
             | "frpc.versions"
             | "frpc.releases"
             | "frpc.checkUpdate"
+            | "frpc.checkName"
             | "frps.state"
             | "frps.versions"
             | "frps.channels"

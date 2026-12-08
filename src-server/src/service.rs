@@ -1,6 +1,6 @@
 use crate::config;
 use crate::events::{emit_event, AppHandle};
-use crate::frpc::FrpcManager;
+use crate::frpc::{check_proxy_name, FrpcManager};
 use crate::frps::{self, FrpsManager};
 use crate::models::{
     AppConfig, AppUpdateAsset, ChannelStore, EnabledModes, FrpcState, ProxyConfig, SaveConfigPayload,
@@ -396,6 +396,46 @@ impl Service {
                 Ok(json!({ "ok": true }))
             }
             "frpc.state" => Ok(serde_json::to_value(self.frpc.lock().map(|g| g.state()).unwrap_or_default()).unwrap_or(Value::Null)),
+            "frpc.checkName" => {
+                let name = str_param(&params, "name").unwrap_or_default();
+                let server_addr = str_param(&params, "serverAddr").unwrap_or_default();
+                let server_port = params
+                    .get("serverPort")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(7000);
+                let token = str_param(&params, "token").unwrap_or_default();
+                if name.trim().is_empty() {
+                    return Err("代理名称不能为空".into());
+                }
+                if server_addr.trim().is_empty() {
+                    return Err("请填写 frps 服务地址".into());
+                }
+                if server_port == 0 || server_port > 65535 {
+                    return Err("服务端口必须在 1 - 65535 之间".into());
+                }
+                let cfg = self.config();
+                let version = self
+                    .frpc
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.active_version(cfg.active_version.as_deref()))
+                    .ok_or_else(|| "尚未安装 frpc，请先下载一个版本".to_string())?;
+                let exe = self.paths.version_exe(&version);
+                if !exe.exists() {
+                    return Err("尚未安装 frpc，请先下载一个版本".into());
+                }
+                let exists = check_proxy_name(
+                    &self.paths,
+                    &cfg,
+                    &version,
+                    &exe,
+                    &name,
+                    &server_addr,
+                    server_port as u16,
+                    &token,
+                )?;
+                Ok(json!({ "exists": exists }))
+            }
             "frpc.start" => {
                 let cfg = self.config();
                 Ok(serde_json::to_value(FrpcManager::start(&self.frpc, &cfg, &app)?).unwrap_or(Value::Null))
