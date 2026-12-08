@@ -42,6 +42,15 @@ use tower_http::services::{ServeDir, ServeFile};
 
 pub fn handle_vhost_unsupported(_app: &AppHandle) {}
 
+fn spawn_auto_start(service: Arc<Service>) {
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        if let Err(error) = service.rpc("app.ready", json!({})).await {
+            eprintln!("[FrpUI] auto start failed: {error}");
+        }
+    });
+}
+
 #[derive(Debug, Deserialize)]
 struct RpcRequest {
     #[serde(default)]
@@ -217,9 +226,6 @@ fn default_ui_dir() -> PathBuf {
 #[tokio::main]
 async fn main() {
     let service = Arc::new(Service::new());
-    if let Err(error) = service.rpc("app.ready", json!({})).await {
-        eprintln!("[FrpUI] auto start failed: {error}");
-    }
     let ui_dir = default_ui_dir();
     if !ui_dir.join("index.html").exists() {
         eprintln!(
@@ -289,6 +295,7 @@ async fn main() {
                 let _ = std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o660));
             }
             println!("[FrpUI] NAS 服务已启动：unix:{}", socket.display());
+            spawn_auto_start(service.clone());
             let result = axum::serve(listener, app)
                 .with_graceful_shutdown(shutdown_signal())
                 .await;
@@ -312,6 +319,7 @@ async fn main() {
         }
     };
     println!("[FrpUI] NAS 服务已启动：http://{bind}");
+    spawn_auto_start(service.clone());
     let result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await;
