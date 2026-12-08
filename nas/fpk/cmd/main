@@ -22,6 +22,13 @@ running() {
   kill -0 "${PID}" 2>/dev/null
 }
 
+healthy() {
+  [ -s "${HEALTH_PORT_FILE}" ] || return 1
+  HEALTH_PORT="$(cat "${HEALTH_PORT_FILE}" 2>/dev/null || true)"
+  [ -n "${HEALTH_PORT}" ] || return 1
+  curl -fsS --max-time 2 "http://127.0.0.1:${HEALTH_PORT}/api/health" >/dev/null 2>&1
+}
+
 cleanup_stale() {
   pkill -f "${APP_DIR}/bin/frpui-server" 2>/dev/null || true
   pkill -f "frpui-server" 2>/dev/null || true
@@ -46,6 +53,16 @@ cleanup_stale() {
 
 start() {
   if running; then
+    return 0
+  fi
+  if healthy; then
+    return 0
+  fi
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"${VAR_DIR}/start.lock"
+    flock 9
+  fi
+  if running || healthy; then
     return 0
   fi
   cleanup_stale
