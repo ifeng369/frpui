@@ -878,7 +878,7 @@ for attempt in $(seq 1 6); do
     break
   fi
   "$CLI" start frpui >> "$LOG" 2>&1; log "start attempt=$attempt exit=$?"
-  for i in $(seq 1 12); do
+  for i in $(seq 1 30); do
     HEALTH_PORT="$(cat "$DATA/health.port" 2>/dev/null || true)"
     if [ -n "$HEALTH_PORT" ] && curl -fsS --max-time 2 "http://127.0.0.1:$HEALTH_PORT/api/health" >/dev/null 2>&1; then
       log "service healthy on attempt $attempt"
