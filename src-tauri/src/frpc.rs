@@ -1072,7 +1072,8 @@ pub fn check_proxy_name(
     while Instant::now() < deadline {
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(line) => {
-                let lower = line.to_ascii_lowercase();
+                let clean = ansi_regex().replace_all(&line, "").trim().to_string();
+                let lower = clean.to_ascii_lowercase();
                 if lower.contains("already exists") {
                     outcome = Some(true);
                     break;
@@ -1081,11 +1082,15 @@ pub fn check_proxy_name(
                     outcome = Some(false);
                     break;
                 }
-                if lower.contains("login to server failed")
+                if lower.contains("token in login doesn't match")
+                    || lower.contains("token in login does not match")
+                {
+                    detail = "Token 与服务端不一致，请检查该代理的 Token".into();
+                } else if lower.contains("login to server failed")
                     || lower.contains("connect to server error")
                     || lower.contains("start error")
                 {
-                    detail = line;
+                    detail = clean;
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}

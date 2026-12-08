@@ -25,6 +25,7 @@ import {
   updateProxies
 } from '@/stores/app';
 import type { ProxyConfig } from '@/types';
+import { errorMessage } from '@/utils/format';
 
 const dialogVisible = ref(false);
 const editingProxy = ref<ProxyConfig | null>(null);
@@ -60,7 +61,8 @@ async function handleSaveProxy(payload: ProxyConfig): Promise<boolean> {
         return false;
       }
     } catch (error) {
-      MessagePlugin.warning({ content: `无法检查服务端代理名称：${String(error)}`, duration: 5000 });
+      MessagePlugin.warning({ content: `无法检查服务端代理名称：${errorMessage(error)}`, duration: 5000 });
+      return false;
     } finally {
       nameChecking.value = false;
     }

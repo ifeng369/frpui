@@ -396,6 +396,9 @@ export async function mockCall(method: string, params: any): Promise<any> {
     case 'frpc.releases':
       return releasePayload();
 
+    case 'frpc.checkName':
+      return { exists: false };
+
     case 'frpc.checkUpdate': {
       const latest = releases.find((r) => !r.prerelease) ?? null;
       return {
