@@ -363,16 +363,12 @@ pub async fn download_and_install(
         let target_dir = paths.version_dir(&clean);
         fs::create_dir_all(&target_dir).map_err(|e| format!("创建版本目录失败：{e}"))?;
         if let Some(frpc) = frpc {
-            let dest = target_dir.join(&frpc_name);
-            fs::copy(&frpc, &dest).map_err(|e| format!("安装 {frpc_name} 失败：{e}"))?;
-            make_executable(&dest);
+            install_binary(&frpc, &target_dir.join(&frpc_name))?;
         }
         let frps_target_dir = paths.frps_version_dir(&clean);
         fs::create_dir_all(&frps_target_dir).map_err(|e| format!("创建版本目录失败：{e}"))?;
         if let Some(frps) = frps {
-            let dest = frps_target_dir.join(&frps_name);
-            fs::copy(&frps, &dest).map_err(|e| format!("安装 {frps_name} 失败：{e}"))?;
-            make_executable(&dest);
+            install_binary(&frps, &frps_target_dir.join(&frps_name))?;
         }
         if let Some(license) = find_file(&extract_dir, "LICENSE") {
             let _ = fs::copy(&license, target_dir.join("LICENSE"));
@@ -439,6 +435,35 @@ fn make_executable(path: &Path) {
     }
     #[cfg(not(unix))]
     let _ = path;
+}
+
+fn install_binary(source: &Path, dest: &Path) -> Result<(), String> {
+    let name = dest
+        .file_name()
+        .map(|v| v.to_string_lossy().to_string())
+        .unwrap_or_else(|| "frp".to_string());
+    let parent = dest.parent().ok_or_else(|| format!("安装 {name} 失败：目标目录无效"))?;
+    fs::create_dir_all(parent).map_err(|e| format!("创建版本目录失败：{e}"))?;
+
+    #[cfg(unix)]
+    {
+        let tmp = parent.join(format!(".{name}.{}.tmp", crate::frpc::now_millis()));
+        let _ = fs::remove_file(&tmp);
+        fs::copy(source, &tmp).map_err(|e| format!("安装 {name} 失败：{e}"))?;
+        make_executable(&tmp);
+        // Rename over the old binary so a running frpc/frps does not cause ETXTBSY.
+        if let Err(e) = fs::rename(&tmp, dest) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("安装 {name} 失败：{e}"));
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        fs::copy(source, dest).map_err(|e| format!("安装 {name} 失败：{e}"))?;
+        make_executable(dest);
+        Ok(())
+    }
 }
 
 pub(crate) fn extract_archive(archive: &Path, target: &Path) -> Result<(), String> {
@@ -551,23 +576,15 @@ pub fn import_local(paths: &AppPaths, file_path: &Path, target: &str) -> Result<
         fs::create_dir_all(&frps_dir).map_err(|e| format!("创建版本目录失败：{e}"))?;
         if is_archive {
             if let Some(frpc) = find_file(&extract_dir, &frpc_name) {
-                let dest = target_dir.join(&frpc_name);
-                fs::copy(frpc, &dest).map_err(|e| format!("复制 {frpc_name} 失败：{e}"))?;
-                make_executable(&dest);
+                install_binary(&frpc, &target_dir.join(&frpc_name))?;
             }
             if let Some(frps) = find_file(&extract_dir, &frps_name) {
-                let dest = frps_dir.join(&frps_name);
-                fs::copy(frps, &dest).map_err(|e| format!("复制 {frps_name} 失败：{e}"))?;
-                make_executable(&dest);
+                install_binary(&frps, &frps_dir.join(&frps_name))?;
             }
         } else if target == "frps" {
-            let dest = frps_dir.join(&frps_name);
-            fs::copy(&exe, &dest).map_err(|e| format!("复制 {frps_name} 失败：{e}"))?;
-            make_executable(&dest);
+            install_binary(&exe, &frps_dir.join(&frps_name))?;
         } else {
-            let dest = target_dir.join(&frpc_name);
-            fs::copy(&exe, &dest).map_err(|e| format!("复制 {frpc_name} 失败：{e}"))?;
-            make_executable(&dest);
+            install_binary(&exe, &target_dir.join(&frpc_name))?;
         }
         Ok::<String, String>(version)
     })();
