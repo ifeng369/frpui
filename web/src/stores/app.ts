@@ -92,7 +92,7 @@ export const state = reactive({
   logOpen: false,
   logTarget: 'frpc' as 'frpc' | 'frps',
   downloads: {} as Record<string, DownloadProgress>,
-  downloadTargets: {} as Record<string, 'frpc' | 'frps'>,
+  downloadTargets: {} as Record<string, 'frpc' | 'frps' | 'all'>,
   busy: { start: false, stop: false, restart: false, save: false },
   appUpdate: null as AppUpdateResult | null,
   appUpdateChecking: false,
@@ -360,9 +360,11 @@ async function ensureFrpsInstalled() {
   const latest = state.latestRelease ?? state.releases.find((r) => !r.prerelease) ?? state.releases[0];
   if (!latest) throw new Error(state.releasesError || '未找到可用的 frps 版本');
   MessagePlugin.info(`未安装 frps，正在自动下载 v${latest.version}…`);
-  const result = await api.download(latest);
+  const result = await api.download(latest, 'frps');
   state.installedFrps = result.installedFrps ?? state.installedFrps;
   state.activeFrpsVersion = result.activeFrpsVersion ?? state.activeFrpsVersion;
+  if (result.frpsState) state.frpsState = result.frpsState;
+  if (result.restartError) MessagePlugin.warning(result.restartError);
   if (!state.installedFrps.length) {
     const versions = await api.frpsVersions();
     state.installedFrps = versions.installed;
@@ -462,9 +464,11 @@ async function ensureFrpcInstalled() {
   };
 
   try {
-    const result = await api.download(latest);
+    const result = await api.download(latest, 'frpc');
     state.installed = result.installed;
     state.activeVersion = result.activeVersion;
+    if (result.frpcState) state.frpc = result.frpcState;
+    if (result.restartError) MessagePlugin.warning(result.restartError);
     MessagePlugin.success(`frpc v${result.version} 安装完成，正在启动…`);
   } finally {
     window.setTimeout(() => {
@@ -671,7 +675,7 @@ export async function installAppUpdate() {
   }
 }
 
-export async function downloadRelease(release: FrpcRelease, target: 'frpc' | 'frps' = 'frpc') {
+export async function downloadRelease(release: FrpcRelease, target: 'frpc' | 'frps' | 'all' = 'frpc') {
   if (state.downloads[release.version]?.phase === 'downloading') return;
 
   state.downloadTargets[release.version] = target;
@@ -684,12 +688,18 @@ export async function downloadRelease(release: FrpcRelease, target: 'frpc' | 'fr
   };
 
   try {
-    const result = await api.download(release);
+    const result = await api.download(release, target);
     state.installed = result.installed;
     state.activeVersion = result.activeVersion;
     if (result.installedFrps) state.installedFrps = result.installedFrps;
     if (result.activeFrpsVersion) state.activeFrpsVersion = result.activeFrpsVersion;
+    if (result.frpcState) state.frpc = result.frpcState;
+    if (result.frpsState) state.frpsState = result.frpsState;
+    if (result.restartError) {
+      MessagePlugin.warning({ content: result.restartError, duration: 6000 });
+    }
     MessagePlugin.success(`frp v${result.version} 安装完成`);
+    void checkUpdate(true, false);
   } catch (error) {
     MessagePlugin.error({ content: `下载失败：${errorMessage(error)}`, duration: 6000 });
   } finally {

@@ -185,6 +185,9 @@ export interface DownloadResult {
   installed: InstalledVersion[];
   activeFrpsVersion?: string | null;
   installedFrps?: InstalledVersion[];
+  frpcState?: FrpcState;
+  frpsState?: FrpcState;
+  restartError?: string | null;
 }
 
 export interface RefreshResult {

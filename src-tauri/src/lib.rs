@@ -178,6 +178,8 @@ struct DownloadParams {
     url: String,
     #[serde(default)]
     size: u64,
+    #[serde(default)]
+    target: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -924,28 +926,55 @@ async fn rpc(
                 downloads.remove(&version);
             }
             let installed_version = result?;
+            let target = if download.target.is_empty() {
+                "frpc".to_string()
+            } else {
+                download.target.clone()
+            };
+            let want_frpc = target == "frpc" || target == "all";
+            let want_frps = target == "frps" || target == "all";
 
             let mut cfg = state.config();
-            let active = state
-                .frpc
-                .lock()
-                .ok()
-                .and_then(|g| g.active_version(cfg.active_version.as_deref()));
             let mut activated = false;
-            if cfg.active_version.as_deref().unwrap_or("").is_empty() || active.is_none() {
+            if want_frpc && state.paths.version_exe(&installed_version).exists() {
                 cfg.active_version = Some(installed_version.clone());
-                state.save_config(&cfg)?;
                 activated = true;
+            }
+            if want_frps && state.paths.frps_version_exe(&installed_version).exists() {
+                cfg.active_frps_version = Some(installed_version.clone());
+                activated = true;
+            }
+            if activated {
+                state.save_config(&cfg)?;
+            }
+
+            let frpc_running = state.frpc.lock().map(|g| g.is_running()).unwrap_or(false);
+            let frps_running = state.frps.lock().map(|g| g.is_running()).unwrap_or(false);
+            let mut restart_error = None;
+            if want_frpc && frpc_running {
+                if let Err(error) = FrpcManager::restart(&state.frpc, &cfg, &app) {
+                    restart_error = Some(format!("frpc 重启失败：{error}"));
+                }
+            }
+            if want_frps && frps_running {
+                if let Err(error) = FrpsManager::restart(&state.frps, &cfg, &app, state.channels.clone()) {
+                    restart_error = Some(format!("frps 重启失败：{error}"));
+                }
             }
             let versions = state.versions_json();
             let frps_versions = state.versions_for("frps", &cfg);
+            let frpc_state = state.frpc.lock().map(|g| g.state()).unwrap_or_default();
+            let frps_state = state.frps.lock().map(|g| g.state()).unwrap_or_default();
             Ok(json!({
                 "version": installed_version,
                 "activated": activated,
                 "activeVersion": versions.get("activeVersion"),
                 "installed": versions.get("installed"),
                 "activeFrpsVersion": frps_versions.get("activeVersion"),
-                "installedFrps": frps_versions.get("installed")
+                "installedFrps": frps_versions.get("installed"),
+                "frpcState": frpc_state,
+                "frpsState": frps_state,
+                "restartError": restart_error
             }))
         }
         "frpc.cancelDownload" => {

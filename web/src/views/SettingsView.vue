@@ -98,14 +98,21 @@ function selectedActive(target: 'frpc' | 'frps') {
 
 function selectedDownloading(target: 'frpc' | 'frps') {
   const progress = state.downloads[selectedVersion(target)];
-  return !!progress && state.downloadTargets[selectedVersion(target)] === target && (progress.phase === 'downloading' || progress.phase === 'extracting');
+  const downloadTarget = state.downloadTargets[selectedVersion(target)];
+  return (
+    !!progress &&
+    (downloadTarget === target || downloadTarget === 'all') &&
+    (progress.phase === 'downloading' || progress.phase === 'extracting')
+  );
 }
 
 function coreActionLabel(target: 'frpc' | 'frps') {
   const version = selectedVersion(target);
   const progress = state.downloads[version];
-  if (progress && state.downloadTargets[version] === target && progress.phase === 'downloading') return `下载中 ${progress.percent ?? 0}%`;
-  if (progress && state.downloadTargets[version] === target && progress.phase === 'extracting') return '解压中';
+  const downloadTarget = state.downloadTargets[version];
+  const matches = downloadTarget === target || downloadTarget === 'all';
+  if (progress && matches && progress.phase === 'downloading') return `下载中 ${progress.percent ?? 0}%`;
+  if (progress && matches && progress.phase === 'extracting') return '解压中';
   if (selectedActive(target)) return '已使用';
   if (selectedInstalled(target)) return '使用';
   return '下载';
@@ -235,7 +242,13 @@ function toggleAutoStart(value: boolean) {
 }
 
 async function handleDownload(release: FrpcRelease) {
-  await downloadRelease(release, state.mode === 'frps' ? 'frps' : 'frpc');
+  const target =
+    state.enabledModes.frpc && state.enabledModes.frps
+      ? 'all'
+      : state.enabledModes.frps
+        ? 'frps'
+        : 'frpc';
+  await downloadRelease(release, target);
 }
 
 function openDataDir() {

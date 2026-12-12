@@ -522,6 +522,9 @@ impl Service {
                 let version = str_param(&params, "version").ok_or_else(|| "缺少版本号".to_string())?;
                 let url = str_param(&params, "url").ok_or_else(|| "缺少下载地址".to_string())?;
                 let size = params.get("size").and_then(Value::as_u64).unwrap_or(0);
+                let target = str_param(&params, "target").unwrap_or_else(|| "frpc".into());
+                let want_frpc = target == "frpc" || target == "all";
+                let want_frps = target == "frps" || target == "all";
                 let token = CancellationToken::new();
                 {
                     let mut downloads = self.downloads.lock().map_err(|_| "下载状态锁失败")?;
@@ -542,22 +545,46 @@ impl Service {
                 drop(_guard);
                 let installed = result?;
                 let mut cfg = self.config();
-                let active = self.frpc.lock().ok().and_then(|g| g.active_version(cfg.active_version.as_deref()));
                 let mut activated = false;
-                if cfg.active_version.as_deref().unwrap_or("").is_empty() || active.is_none() {
+                if want_frpc && self.paths.version_exe(&installed).exists() {
                     cfg.active_version = Some(installed.clone());
-                    self.save_config(&cfg)?;
                     activated = true;
+                }
+                if want_frps && self.paths.frps_version_exe(&installed).exists() {
+                    cfg.active_frps_version = Some(installed.clone());
+                    activated = true;
+                }
+                if activated {
+                    self.save_config(&cfg)?;
+                }
+
+                let frpc_running = self.frpc.lock().map(|g| g.is_running()).unwrap_or(false);
+                let frps_running = self.frps.lock().map(|g| g.is_running()).unwrap_or(false);
+                let mut restart_error = None;
+                if want_frpc && frpc_running {
+                    if let Err(error) = FrpcManager::restart(&self.frpc, &cfg, &app) {
+                        restart_error = Some(format!("frpc 重启失败：{error}"));
+                    }
+                }
+                if want_frps && frps_running {
+                    if let Err(error) = FrpsManager::restart(&self.frps, &cfg, &app, self.channels.clone()) {
+                        restart_error = Some(format!("frps 重启失败：{error}"));
+                    }
                 }
                 let frpc_versions = self.versions_for("frpc", &cfg);
                 let frps_versions = self.versions_for("frps", &cfg);
+                let frpc_state = self.frpc.lock().map(|g| g.state()).unwrap_or_default();
+                let frps_state = self.frps.lock().map(|g| g.state()).unwrap_or_default();
                 Ok(json!({
                     "version": installed,
                     "activated": activated,
                     "activeVersion": frpc_versions.get("activeVersion"),
                     "installed": frpc_versions.get("installed"),
                     "activeFrpsVersion": frps_versions.get("activeVersion"),
-                    "installedFrps": frps_versions.get("installed")
+                    "installedFrps": frps_versions.get("installed"),
+                    "frpcState": frpc_state,
+                    "frpsState": frps_state,
+                    "restartError": restart_error
                 }))
             }
             "frpc.cancelDownload" => {

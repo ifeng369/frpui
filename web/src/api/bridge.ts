@@ -289,10 +289,10 @@ export const api = {
   releases: (force = false) => call<ReleaseResult>('frpc.releases', { force }, 60000),
   checkUpdate: (force = true, target: 'frpc' | 'frps' = 'frpc') =>
     call<UpdateResult>('frpc.checkUpdate', { force, target }, 60000),
-  download: (release: Pick<FrpcRelease, 'version' | 'downloadUrl' | 'size'>) =>
+  download: (release: Pick<FrpcRelease, 'version' | 'downloadUrl' | 'size'>, target: 'frpc' | 'frps' | 'all' = 'frpc') =>
     call<DownloadResult>(
       'frpc.download',
-      { version: release.version, url: release.downloadUrl, size: release.size },
+      { version: release.version, url: release.downloadUrl, size: release.size, target },
       0
     ),
   cancelDownload: (version: string) => call<{ cancelled: boolean }>('frpc.cancelDownload', { version }),
