@@ -42,19 +42,18 @@ function openDetail(channel: FrpsChannel) {
 }
 
 function confirmDelete(channel: FrpsChannel) {
-  if (channel.online) {
-    MessagePlugin.warning('通道在线，无法删除；请先在客户端停止该代理');
-    return;
-  }
+  const online = channel.online;
   const dialog = DialogPlugin.confirm({
-    header: '删除通道',
-    body: `确定删除离线通道「${channel.name}」吗？`,
+    header: online ? '强制删除通道' : '删除通道',
+    body: online
+      ? `通道「${channel.name}」仍显示在线。若客户端已删除该代理但状态未刷新，可强制删除：将重启 frps 清理状态（所有连接会短暂中断），仍存活的代理会自动重新注册。确定强制删除吗？`
+      : `确定删除离线通道「${channel.name}」吗？`,
     theme: 'warning',
-    confirmBtn: '删除',
+    confirmBtn: online ? '强制删除' : '删除',
     cancelBtn: '取消',
     placement: 'center',
     onConfirm: async () => {
-      await deleteChannel(channel.name);
+      await deleteChannel(channel.name, online);
       dialog.destroy();
     },
     onCancel: () => dialog.destroy()

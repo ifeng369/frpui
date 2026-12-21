@@ -424,9 +424,9 @@ export async function toggleChannel(channel: FrpsChannel, enabled: boolean) {
   }
 }
 
-export async function deleteChannel(name: string) {
+export async function deleteChannel(name: string, force = false) {
   try {
-    await api.deleteChannel(name);
+    await api.deleteChannel(name, force);
     state.channels = state.channels.filter((channel) => channel.name !== name);
     MessagePlugin.success('通道已删除');
     return true;

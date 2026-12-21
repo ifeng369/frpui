@@ -274,7 +274,8 @@ export const api = {
   setChannelEnabled: (name: string, enabled: boolean) =>
     call<FrpsChannel>('frps.channel.setEnabled', { name, enabled }),
   channelDetail: (name: string) => call<FrpsChannel>('frps.channel.detail', { name }),
-  deleteChannel: (name: string) => call<{ ok: boolean }>('frps.channel.delete', { name }),
+  deleteChannel: (name: string, force = false) =>
+    call<{ ok: boolean }>('frps.channel.delete', { name, force }, 90000),
   forceCloseChannel: () => call<{ ok: boolean }>('frps.channel.forceClose', {}, 90000),
   checkProxyName: (payload: { name: string; serverAddr: string; serverPort: number; token: string }) =>
     call<{ exists: boolean }>('frpc.checkName', payload, 15000),

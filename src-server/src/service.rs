@@ -43,7 +43,7 @@ impl Service {
         let cfg = config::load(&paths);
         let channels = frps::load_channels(&paths);
         let client = reqwest::Client::builder()
-            .user_agent("FrpUI-NAS/1.0.22")
+            .user_agent("FrpUI-NAS/1.0.68")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
@@ -377,12 +377,24 @@ impl Service {
             }
             "frps.channel.delete" => {
                 let name = str_param(&params, "name").ok_or_else(|| "缺少通道名称".to_string())?;
-                let mut store = self.channels.lock().map_err(|_| "通道状态锁失败")?;
-                let index = store.channels.iter().position(|c| c.name == name).ok_or_else(|| "通道不存在".to_string())?;
-                if store.channels[index].online {
+                let force = bool_param(&params, "force", false);
+                let online = {
+                    let store = self.channels.lock().map_err(|_| "通道状态锁失败")?;
+                    store.channels.iter().find(|c| c.name == name).ok_or_else(|| "通道不存在".to_string())?.online
+                };
+                if online && !force {
                     return Err("通道在线，无法删除；请先在客户端停止该代理".into());
                 }
-                store.channels.remove(index);
+                if online && force && self.frps.lock().map(|g| g.is_running()).unwrap_or(false) {
+                    // 强制删除：重启 frps 断开所有连接，清理僵尸在线状态；
+                    // 仍然存活的代理会由客户端自动重连并重新注册。
+                    let cfg = self.config();
+                    FrpsManager::restart(&self.frps, &cfg, &app, self.channels.clone())?;
+                }
+                let mut store = self.channels.lock().map_err(|_| "通道状态锁失败")?;
+                if let Some(index) = store.channels.iter().position(|c| c.name == name) {
+                    store.channels.remove(index);
+                }
                 frps::save_channels(&self.paths, &store);
                 drop(store);
                 emit_event(&app, "frps.channels", serde_json::to_value(self.channels.lock().map(|g| g.channels.clone()).unwrap_or_default()).unwrap_or(Value::Null));

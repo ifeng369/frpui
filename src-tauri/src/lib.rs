@@ -671,16 +671,29 @@ async fn rpc(
         }
         "frps.channel.delete" => {
             let name = str_param(&params, "name").ok_or_else(|| "缺少通道名称".to_string())?;
-            let mut store = state.channels.lock().map_err(|_| "通道状态锁失败")?;
-            let index = store
-                .channels
-                .iter()
-                .position(|c| c.name == name)
-                .ok_or_else(|| "通道不存在".to_string())?;
-            if store.channels[index].online {
+            let force = bool_param(&params, "force", false);
+            let online = {
+                let store = state.channels.lock().map_err(|_| "通道状态锁失败")?;
+                store
+                    .channels
+                    .iter()
+                    .find(|c| c.name == name)
+                    .ok_or_else(|| "通道不存在".to_string())?
+                    .online
+            };
+            if online && !force {
                 return Err("通道在线，无法删除；请先在客户端停止该代理".into());
             }
-            store.channels.remove(index);
+            if online && force && state.frps.lock().map(|g| g.is_running()).unwrap_or(false) {
+                // 强制删除：重启 frps 断开所有连接，清理僵尸在线状态；
+                // 仍然存活的代理会由客户端自动重连并重新注册。
+                let cfg = state.config();
+                FrpsManager::restart(&state.frps, &cfg, &app, state.channels.clone())?;
+            }
+            let mut store = state.channels.lock().map_err(|_| "通道状态锁失败")?;
+            if let Some(index) = store.channels.iter().position(|c| c.name == name) {
+                store.channels.remove(index);
+            }
             frps::save_channels(&state.paths, &store);
             drop(store);
             emit_event(

@@ -33,6 +33,7 @@ pub struct FrpsManager {
     pub dashboard_pass: String,
     plugin_stop: Arc<AtomicBool>,
     plugin_port: Option<u16>,
+    channels: Option<Arc<Mutex<ChannelStore>>>,
 }
 
 impl Drop for FrpsManager {
@@ -129,6 +130,7 @@ impl FrpsManager {
             dashboard_pass: random_secret(),
             plugin_stop: Arc::new(AtomicBool::new(false)),
             plugin_port: None,
+            channels: None,
         }
     }
 
@@ -400,6 +402,9 @@ impl FrpsManager {
         if let Some(stderr) = stderr {
             spawn_reader(stderr, manager.clone(), app.clone());
         }
+        if let Ok(mut guard) = manager.lock() {
+            guard.channels = Some(channels.clone());
+        }
         spawn_monitor(manager.clone(), app.clone(), pid);
         spawn_plugin(plugin_listener, plugin_path, channels.clone(), app.clone(), plugin_stop.clone());
         let dashboard_addr = match cfg.frps.bind_addr.trim() {
@@ -445,7 +450,32 @@ impl FrpsManager {
         m.dashboard_port = None;
         m.plugin_port = None;
         let state = m.state.clone();
+        let channels = m.channels.clone();
+        let paths = m.paths.clone();
         drop(m);
+        if let Some(channels) = channels {
+            if let Ok(mut store) = channels.lock() {
+                let mut changed = false;
+                for channel in &mut store.channels {
+                    if channel.online {
+                        channel.online = false;
+                        channel.status = "offline".into();
+                        channel.cur_conns = 0;
+                        channel.speed_in = 0;
+                        channel.speed_out = 0;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    save_channels(&paths, &store);
+                    let _ = emit_event(
+                        app,
+                        "frps.channels",
+                        serde_json::to_value(&store.channels).unwrap_or(Value::Null),
+                    );
+                }
+            }
+        }
         emit_event(app, "frps.state", serde_json::to_value(&state).unwrap_or(Value::Null));
         Ok(state)
     }
@@ -711,7 +741,8 @@ fn handle_plugin(
             Ok(g) => g,
             Err(_) => return,
         };
-        if value.get("op").and_then(Value::as_str) == Some("NewProxy") {
+        let op = value.get("op").and_then(Value::as_str).unwrap_or_default();
+        if op == "NewProxy" {
             upsert_channel(&mut guard, &name, &proxy_type, &content);
             crate::frps::save_channels(&crate::paths::AppPaths::new(), &guard);
             let _ = emit_event(
@@ -719,6 +750,29 @@ fn handle_plugin(
                 "frps.channels",
                 serde_json::to_value(&guard.channels).unwrap_or(Value::Null),
             );
+        } else if op == "CloseProxy" {
+            // 代理被关闭（客户端删除代理、断开连接等）时立即标记离线，
+            // 不再只依赖 dashboard 轮询兜底，避免通道一直显示“在线”无法删除。
+            let mut changed = false;
+            if let Some(channel) = guard.channels.iter_mut().find(|c| c.name == name) {
+                if channel.online {
+                    channel.online = false;
+                    channel.status = "offline".into();
+                    channel.cur_conns = 0;
+                    channel.speed_in = 0;
+                    channel.speed_out = 0;
+                }
+                channel.last_close_time = chrono::Local::now().to_rfc3339();
+                changed = true;
+            }
+            if changed {
+                crate::frps::save_channels(&crate::paths::AppPaths::new(), &guard);
+                let _ = emit_event(
+                    app,
+                    "frps.channels",
+                    serde_json::to_value(&guard.channels).unwrap_or(Value::Null),
+                );
+            }
         }
         guard
             .channels
@@ -1128,7 +1182,7 @@ fn build_toml(
         quote(dashboard_pass)
     ));
     out.push_str(&format!(
-        "\n[[httpPlugins]]\nname = \"frpui-channel-control\"\naddr = \"127.0.0.1:{plugin_port}\"\npath = {}\nops = [\"NewProxy\", \"NewUserConn\"]\n",
+        "\n[[httpPlugins]]\nname = \"frpui-channel-control\"\naddr = \"127.0.0.1:{plugin_port}\"\npath = {}\nops = [\"NewProxy\", \"CloseProxy\", \"NewUserConn\"]\n",
         quote(plugin_path)
     ));
     out

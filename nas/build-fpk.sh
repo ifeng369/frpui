@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${FRPUI_VERSION:-1.0.22}"
+VERSION="${FRPUI_VERSION:-1.0.68}"
 FRP_VERSION="${FRP_VERSION:-0.72.0}"
 FRP_ARCH="${FRP_ARCH:-amd64}"
 STAGE="${ROOT}/nas/build/frpui"

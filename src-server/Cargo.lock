@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "frpui-server"
-version = "1.0.22"
+version = "1.0.68"
 dependencies = [
  "axum",
  "base64 0.22.1",
