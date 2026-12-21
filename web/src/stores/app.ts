@@ -41,7 +41,8 @@ export const state = reactive({
     autoStartFrpc: false,
     autoStartFrps: false,
     autoStartApp: false,
-    downloadProxy: 'https://gh.ifeng369.top/',
+    downloadPrefix: 'https://gh.ifeng369.top/',
+    downloadProxy: '',
     downloadMode: 'prefix'
   } as AppSettings,
   installed: [] as InstalledVersion[],

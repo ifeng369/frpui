@@ -31,6 +31,7 @@ export interface AppSettings {
   autoStartFrpc: boolean;
   autoStartFrps: boolean;
   autoStartApp: boolean;
+  downloadPrefix: string;
   downloadProxy: string;
   downloadMode: 'prefix' | 'proxy';
 }

@@ -30,8 +30,13 @@ import { api } from '@/api/bridge';
 import { compareVersions, errorMessage, shortPath } from '@/utils/format';
 import type { FrpcRelease, InstalledVersion } from '@/types';
 
-const proxyText = ref(state.settings.downloadProxy);
 const proxyMode = ref<'prefix' | 'proxy'>(state.settings.downloadMode);
+
+function savedEndpoint(mode: 'prefix' | 'proxy') {
+  return mode === 'proxy' ? state.settings.downloadProxy : state.settings.downloadPrefix;
+}
+
+const proxyText = ref(savedEndpoint(proxyMode.value));
 const proxyModeOptions = [
   { label: '前缀加速', value: 'prefix' },
   { label: '代理加速', value: 'proxy' }
@@ -168,7 +173,7 @@ async function activateFrpsVersion(version: string) {
 }
 
 watch(
-  () => state.settings.downloadProxy,
+  () => savedEndpoint(proxyMode.value),
   (value) => {
     if (value !== proxyText.value) proxyText.value = value;
   }
@@ -188,13 +193,15 @@ const showUpdate = computed(() => !!state.update?.hasUpdate && !!updateRelease.v
 function commitProxy() {
   const value = proxyText.value.trim();
   proxyText.value = value;
-  if (value === state.settings.downloadProxy) return;
-  void updateSettings({ downloadProxy: value });
+  const mode = proxyMode.value;
+  if (value === savedEndpoint(mode)) return;
+  void updateSettings(mode === 'proxy' ? { downloadProxy: value } : { downloadPrefix: value });
 }
 
 function commitProxyMode(value: any) {
   const mode = value === 'proxy' ? 'proxy' : 'prefix';
   proxyMode.value = mode;
+  proxyText.value = savedEndpoint(mode);
   if (mode === state.settings.downloadMode) return;
   void updateSettings({ downloadMode: mode });
 }

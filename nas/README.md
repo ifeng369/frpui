@@ -28,7 +28,7 @@ nas/fpk/
 Prerequisites: Node 22+, Rust, `curl`, `tar`, and [fnpack](https://developer.fnnas.com/).
 
 ```bash
-FRPUI_VERSION=1.0.68 FRP_VERSION=0.72.0 FRP_ARCH=amd64 \
+FRPUI_VERSION=1.0.69 FRP_VERSION=0.72.0 FRP_ARCH=amd64 \
   bash nas/build-fpk.sh
 ```
 

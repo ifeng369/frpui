@@ -3,11 +3,32 @@ use crate::paths::AppPaths;
 use std::fs;
 use std::io::Write;
 
+fn migrate_settings(text: &str, cfg: &mut AppConfig) {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return;
+    };
+    let Some(settings) = value.get("settings") else {
+        return;
+    };
+    if settings.get("downloadPrefix").is_some() {
+        return;
+    }
+    // 旧版本只有 downloadProxy 一个字段，前缀加速和代理加速共用。
+    // 按旧模式把原值归位到对应字段，另一个字段恢复默认值。
+    if cfg.settings.download_mode == "proxy" {
+        cfg.settings.download_prefix = crate::models::DEFAULT_DOWNLOAD_PROXY.to_string();
+    } else {
+        cfg.settings.download_prefix = cfg.settings.download_proxy.clone();
+        cfg.settings.download_proxy = String::new();
+    }
+}
+
 pub fn load(paths: &AppPaths) -> AppConfig {
     let path = paths.config_file();
     if let Ok(text) = fs::read_to_string(&path) {
         match serde_json::from_str::<AppConfig>(&text) {
             Ok(mut cfg) => {
+                migrate_settings(&text, &mut cfg);
                 normalize(&mut cfg);
                 return cfg;
             }
@@ -122,6 +143,7 @@ pub fn normalize(cfg: &mut AppConfig) {
         }
     }
 
+    cfg.settings.download_prefix = cfg.settings.download_prefix.trim().to_string();
     cfg.settings.download_proxy = cfg.settings.download_proxy.trim().to_string();
     if cfg.settings.download_mode != "proxy" {
         cfg.settings.download_mode = "prefix".into();

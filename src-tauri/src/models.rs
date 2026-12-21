@@ -146,6 +146,7 @@ pub struct AppSettings {
     pub auto_start_frpc: bool,
     pub auto_start_frps: bool,
     pub auto_start_app: bool,
+    pub download_prefix: String,
     pub download_proxy: String,
     pub download_mode: String,
 }
@@ -155,7 +156,7 @@ impl AppSettings {
         if self.download_mode == "proxy" {
             ""
         } else {
-            self.download_proxy.as_str()
+            self.download_prefix.as_str()
         }
     }
 }
@@ -168,7 +169,8 @@ impl Default for AppSettings {
             auto_start_frpc: false,
             auto_start_frps: false,
             auto_start_app: false,
-            download_proxy: DEFAULT_DOWNLOAD_PROXY.to_string(),
+            download_prefix: DEFAULT_DOWNLOAD_PROXY.to_string(),
+            download_proxy: String::new(),
             download_mode: "prefix".into(),
         }
     }

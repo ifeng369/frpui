@@ -43,7 +43,7 @@ impl Service {
         let cfg = config::load(&paths);
         let channels = frps::load_channels(&paths);
         let client = reqwest::Client::builder()
-            .user_agent("FrpUI-NAS/1.0.68")
+            .user_agent("FrpUI-NAS/1.0.69")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
